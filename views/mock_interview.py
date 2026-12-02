@@ -56,6 +56,8 @@ from src.student_service import get_student, list_resume_reviews, list_students
 
 SESSION_KEY = "interview"
 TOKEN_KEY = "interview_token"
+# Fixed on purpose: a changing label (e.g. a live counter) resets Streamlit to the first tab on every click.
+TAB_LABELS = ["1. Interview notes", "2. ML/DL questions", "3. Scoring", "4. Review and save"]
 
 
 def _session() -> InterviewSession | None:
@@ -197,10 +199,9 @@ def _conduct(session: InterviewSession) -> None:
                 st.rerun()
 
     session.ensure_quiz()  # older drafts are moved onto the fixed 15 questions
-    answered = QUIZ_SIZE - len(session.quiz_unanswered())
-    quiz_tab = f"2. ML/DL questions ({answered}/{QUIZ_SIZE})" if session.quiz_enabled else "2. ML/DL questions (off)"
-    tab_interview, tab_quiz, tab_score, tab_review = st.tabs(
-        ["1. Interview notes", quiz_tab, "3. Scoring", "4. Review and save"])
+    # Tab labels must never change between reruns: Streamlit treats a renamed tab set as new and jumps back to
+    # the first tab (that made every ticked answer jump to "Interview notes"). Progress is shown inside the tab.
+    tab_interview, tab_quiz, tab_score, tab_review = st.tabs(TAB_LABELS)
     with tab_interview:
         _timer(session)
         _notes(session, questions, token)
@@ -219,6 +220,8 @@ def _quiz(session: InterviewSession, token: str) -> None:
     if not session.quiz_enabled:
         st.info("ML/DL questions are switched off for this interview. The final score will be the HR score out of 100.")
         return
+    answered = QUIZ_SIZE - len(session.quiz_unanswered())
+    st.progress(answered / QUIZ_SIZE, text=f"Ticked {answered} of {QUIZ_SIZE}")
     note(f"Read each question and its four options aloud, then tick the option the student chooses. "
          f"Marking is automatic: 1 mark per correct answer, added to the HR score (final out of {100 + QUIZ_SIZE}).")
     for number, item in enumerate(session.quiz_items(), start=1):

@@ -138,10 +138,14 @@ def test_full_flow_interview_report_progress():
     token = at.session_state["interview_token"]
     items = session.quiz_items()
     assert len(items) == 15
+    tab_labels_before = [t.label for t in at.tabs]
     for n, item in enumerate(items):
         at.radio(key=f"quiz_{token}_{item.qid}").set_value(item.correct_option if n < 12 else NO_ANSWER)
     at.run()
     assert_ok(at)
+    # Ticking answers must not rename any tab (a renamed tab set makes Streamlit jump back to the first tab).
+    assert [t.label for t in at.tabs] == tab_labels_before
+    assert "2. ML/DL questions" in tab_labels_before
     assert any("Final score 92 / 115" in m.value for m in at.markdown)
     button(at, "Save assessment").click().run()
     assert_ok(at)
