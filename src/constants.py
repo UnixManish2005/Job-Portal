@@ -29,8 +29,8 @@ ACTION_STATUSES: tuple[str, ...] = ("pending", "in_progress", "completed")
 ACTION_STATUS_LABELS = {"pending": "Pending", "in_progress": "In progress", "completed": "Completed"}
 
 TECHNICAL_SEPARATION_NOTE = (
-    "Technical assessments (coding, Python, SQL, ML, data science, aptitude) are conducted "
-    "separately and are not included in this HR and job-readiness score."
+    "The final score is this HR interview score (out of 100) plus the 15 ML/DL questions (1 mark each), "
+    "out of 115. Coding tests and other technical assessments are not included."
 )
 
 # Text length limits (mirrored in the database CHECK constraints).

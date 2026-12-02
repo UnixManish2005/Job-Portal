@@ -71,12 +71,15 @@ def score_trend(history: list[AttemptRecord]) -> go.Figure:
     fig.add_trace(go.Scatter(
         x=[r.label for r in history], y=[r.total_score for r in history], mode="lines+markers+text",
         line=dict(color=ACCENT, width=3), marker=dict(size=10, color=[CATEGORY_COLOURS[r.readiness_category] for r in history]),
-        text=[str(r.total_score) for r in history], textposition="top center",
-        customdata=[[r.assessment_date, r.readiness_category] for r in history],
-        hovertemplate="%{x} (%{customdata[0]})<br>Score %{y} · Category %{customdata[1]}<extra></extra>",
+        text=[f"HR {r.total_score}" + (f" · final {r.final_label}" if r.quiz_total else "") for r in history],
+        textposition="top center",
+        customdata=[[r.assessment_date, r.readiness_category, r.final_label,
+                     f"{r.quiz_correct}/{r.quiz_total}" if r.quiz_total else "—"] for r in history],
+        hovertemplate="%{x} (%{customdata[0]})<br>HR %{y}/100 · Category %{customdata[1]}"
+                      "<br>ML/DL %{customdata[3]} · Final %{customdata[2]}<extra></extra>",
     ))
-    fig.update_yaxes(range=[0, 105], title_text="Total score")
-    return _layout(fig, title="Total score by mock interview", showlegend=False)
+    fig.update_yaxes(range=[0, 110], title_text="HR score (out of 100)")
+    return _layout(fig, title="HR score by mock interview (category bands A–D) with final score", showlegend=False)
 
 
 def criterion_comparison(history: list[AttemptRecord]) -> go.Figure:

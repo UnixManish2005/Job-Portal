@@ -45,9 +45,10 @@ def test_history_is_ordered_by_attempt():
 def test_score_progression_and_changes():
     history = build_history(*history_from(ATTEMPTS))
     df = score_progression(history)
-    assert list(df["Total"]) == [55, 68, 82]
-    assert list(df["Change vs first"]) == [0, 13, 27]
-    assert df["Change vs previous"].iloc[2] == 14
+    assert list(df["Final score"]) == ["55 / 100", "68 / 100", "82 / 100"]   # no ML/DL here: final = HR
+    assert list(df["HR /100"]) == [55, 68, 82]
+    assert list(df["HR change vs first"]) == [0, 13, 27]
+    assert df["HR change vs previous"].iloc[2] == 14
 
 
 def test_weakness_analysis_repeated_resolved_new():
@@ -75,7 +76,16 @@ def test_recurring_areas_and_summary():
     assert recurring["Communication and listening"] == 3
     summary = improvement_summary(history)
     assert summary == {"attempts": 3, "first_score": 55, "latest_score": 82, "best_score": 82, "change": 27,
+                       "first_final": "55 / 100", "latest_final": "82 / 100", "first_quiz": None, "latest_quiz": None,
                        "first_category": "C", "latest_category": "B"}
+
+
+def test_final_label_with_ml_dl_marks():
+    assessments, evidence = history_from(ATTEMPTS[:1])
+    assessments[0].update(quiz_correct=11, quiz_total=15, final_score=55 + 11)
+    record = build_history(assessments, evidence)[0]
+    assert record.final_label == "66 / 115"
+    assert score_progression([record])["ML/DL"].iloc[0] == "11/15"
 
 
 def test_criterion_tables():

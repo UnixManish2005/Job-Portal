@@ -75,12 +75,13 @@ def _scores(history, student_id: str) -> None:
     with c[0]:
         metric_card("Mock interviews", s["attempts"])
     with c[1]:
-        metric_card("First → latest", f"{s['first_score']} → {s['latest_score']}")
+        metric_card("Final score: first → latest", f"{s['first_final']} → {s['latest_final']}",
+                    f"ML/DL {s['first_quiz']} → {s['latest_quiz']}" if s["latest_quiz"] else "HR + ML/DL questions")
     with c[2]:
         sign = "+" if s["change"] > 0 else ""
-        metric_card("Score change", f"{sign}{s['change']}", "Latest minus first")
+        metric_card("HR score change", f"{sign}{s['change']}", f"{s['first_score']} → {s['latest_score']} out of 100")
     with c[3]:
-        metric_card("Category", f"{s['first_category']} → {s['latest_category']}", f"Best score {s['best_score']}")
+        metric_card("Category", f"{s['first_category']} → {s['latest_category']}", f"Best HR score {s['best_score']}")
     st.write("")
 
     if len(history) == 1:
@@ -195,7 +196,9 @@ def _actions(student_id: str, actions: list[dict], history) -> None:
 def _timeline(history, actions: list[dict]) -> None:
     events = []
     for r in history:
-        events.append((r.assessment_date, "Mock interview", f"{r.label}: {r.total_score}/100 (Category {r.readiness_category})"))
+        quiz = f", ML/DL {r.quiz_correct}/{r.quiz_total}" if r.quiz_total else ""
+        events.append((r.assessment_date, "Mock interview",
+                       f"{r.label}: final {r.final_label} (HR {r.total_score}/100{quiz}) — Category {r.readiness_category}"))
     for a in actions:
         events.append((str(a["created_at"])[:10], "Action set", a["action_description"]))
         if a.get("completed_at"):

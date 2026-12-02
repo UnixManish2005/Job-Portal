@@ -2,7 +2,7 @@
 
 A secure, trainer-only Streamlit application for evaluating freshers' and final-year students' **HR and job readiness** for AI/ML, Data Science, Software Development and IT roles. Trainers manage students, screen resumes (with optional AI assistance), run a structured 15-minute HR and behavioural mock interview with the same 8 questions for every student, score candidates on a consistent 100-point rubric, review and approve an automatically drafted evidence-based feedback PDF, and track improvement across mock interviews.
 
-> **Assessment boundary:** this portal evaluates resume quality, communication, self-introduction, behavioural competencies, situational judgement, professionalism, career clarity, motivation and interview etiquette only. Technical tests (coding, Python, SQL, ML, aptitude) are conducted separately and are **never** combined with this score.
+> **Final score:** each mock interview produces an HR interview score out of 100 (resume quality, communication, self-introduction, behavioural competencies, situational judgement, professionalism, career clarity and interview etiquette) plus 15 fixed ML/DL multiple-choice questions worth 1 mark each. **Final score = HR interview score (/100) + ML/DL questions (/15) = out of 115.** The readiness category (A–D) stays based on the HR score out of 100. Coding tests are not included.
 
 ## Features
 
@@ -13,13 +13,14 @@ A secure, trainer-only Streamlit application for evaluating freshers' and final-
 | Students | Add / edit / search / filter by role, consent capture, private resume upload (PDF/DOCX), profile with history, full deletion for data requests |
 | Resume screening | Text extraction, section detection, 13-point checklist, project-clarity and personal-contribution checks, role alignment (evidence only), ATS and date checks, optional AI draft with quote verification, trainer edit and approval |
 | HR mock interview | 15-minute staged plan with live timer, a fixed set of 8 core questions for every student, five note fields per question, optional STAR tracking, recoverable drafts |
+| ML/DL questions | The same 15 multiple-choice questions (8 machine learning + 7 deep learning) for every student, asked aloud in the interview's second tab; the trainer ticks the student's answer, marking is automatic and each correct answer adds 1 mark to the final score (out of 115). Can be switched off for non-ML roles (final is then out of 100). Missed questions, correct answers and practice tips appear in the PDF |
 | Scoring | 100-point rubric with band guidance; trainer enters every score; total and category calculated automatically (and recalculated in the database); review-and-confirm before saving; saved scores are immutable |
 | Feedback reports | Drafted automatically from the trainer's scores and notes when the interview is saved; trainer reads a preview and approves (optional wording edits or AI rewrite); evidence and fairness checks; approval adds the improvement plan to the action tracker |
 | PDF reports | Downloadable for every assessment (student profile, Assessment History, Feedback Reports) and as a ZIP of all approved reports; organisation logo in the header; score breakdown, observations with evidence, improvement plan, reassessment recommendation, page numbers, draft marking |
 | Progress tracking | Mock 1 vs 2 vs 3…, score trend, category-wise comparison and heatmap, repeated / resolved / new weaknesses, improvement action tracker, timeline |
 | Settings | Profile, the fixed interview question set, rubric reference, AI status, data-privacy guidance |
 
-Documentation: [Architecture](docs/ARCHITECTURE.md) · [Scoring rubric](docs/SCORING_RUBRIC.md) · [Question bank](docs/INTERVIEW_QUESTION_BANK.md) · [Data privacy](docs/DATA_PRIVACY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+Documentation: [Architecture](docs/ARCHITECTURE.md) · [Scoring rubric](docs/SCORING_RUBRIC.md) · [Question bank](docs/INTERVIEW_QUESTION_BANK.md) · [ML/DL question bank](docs/ML_DL_QUESTION_BANK.md) · [Data privacy](docs/DATA_PRIVACY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## Tech stack
 
@@ -39,7 +40,7 @@ Streamlit · Python 3.13 · Supabase (PostgreSQL, Auth, Storage) · OpenAI Respo
    | 3 | `storage.sql` | Private `resumes` bucket (5 MB, PDF/DOCX only) and storage policies |
    | 4 | `seed.sql` | The 100-point rubric and 21 standard interview questions |
 
-   All four files are safe to re-run.
+   All files are safe to re-run. **Set up before the ML/DL quiz was added?** Run `upgrade_ml_dl_quiz.sql` once (safe to re-run) — existing interviews keep their scores and show as HR score out of 100. Fresh installs don't need it.
 3. **Disable public sign-ups:** in **Authentication** settings, turn off the option that allows new users to sign up.
 4. **Create your first trainer:**
    - **Authentication → Users → Add user** → enter email and password, and tick *Auto Confirm User*.
@@ -109,9 +110,9 @@ Sample resumes for trying the screening module are in `assets/sample_resumes/` (
 1. **Students → Add student** (record consent).
 2. Open the profile → **Resumes** → upload PDF/DOCX.
 3. **Resume Screening** → review the automated checklist → optionally *Generate AI suggestions* → edit → **Approve review**.
-4. **HR Mock Interview** → choose the student and link the approved resume review → **Start interview** → start the timer → ask the 8 fixed questions and take notes → **Scoring** tab: for each of the eight criteria enter the score and tick 1–3 observed statements (✓ went well / △ to improve; these become the report's evidence) → **Review and save** → confirm → **Save assessment**. The feedback report is drafted automatically.
+4. **HR Mock Interview** → choose the student and link the approved resume review → **Start interview** → start the timer → ask the 8 fixed questions and take notes → **ML/DL quiz** tab: read the 10 questions aloud and tick the student's answers → **Scoring** tab: for each of the eight criteria enter the score and tick 1–3 observed statements (✓ went well / △ to improve; these become the report's evidence) → **Review and save** → confirm → **Save assessment**. The feedback report is drafted automatically.
 5. **Feedback Reports** → read the drafted report → tick the confirmation → **Approve report** (this also adds the improvement plan to the student's action tracker) → **Download approved PDF**. Use *Edit the wording* only if something needs changing.
-6. **Progress Tracking** → compare mock interviews, update action status with completion evidence.
+6. **Progress Tracking** → compare final, HR and ML/DL scores across mock interviews; update action status with completion evidence.
 
 ## 4. Tests
 
@@ -187,6 +188,7 @@ git add -A && git commit -m "Describe the change"
 git push                       # Streamlit Cloud redeploys automatically
 ```
 
+* **Changing ML/DL questions:** edit `src/technical_bank.py` (each question needs 4 different options and exactly one correct answer; keep the list at 15 or update the tests), run `pytest tests/test_technical.py` and `python scripts/generate_docs.py`, then push. Keep the repository private: the question docs contain the answers.
 * **Changing the 8 interview questions:** edit `CORE_QUESTION_TEXTS` in `src/question_bank.py` (each must be one of the standard questions in that file), run `python scripts/generate_docs.py`, commit and push.
 * **Changing the rubric or standard questions:** edit `src/scoring.py` or `src/question_bank.py`, run `python scripts/generate_seed.py` and `python scripts/generate_docs.py`, commit, and re-run `supabase/seed.sql` in the SQL editor. Rubric changes affect future assessments only; saved assessments keep their original evidence rows.
 * **Database changes:** add a new SQL migration file and run it in the SQL editor; keep `schema.sql` updated for fresh installs.

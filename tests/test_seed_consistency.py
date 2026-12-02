@@ -51,6 +51,32 @@ def test_every_table_has_rls_enabled():
         assert re.search(rf"alter table public\.{table}\s+enable row level security;", policies), table
 
 
+def _block(sql: str, start: str, end: str) -> str:
+    i = sql.index(start)
+    return sql[i:sql.index(end, i)].strip()
+
+
+def test_upgrade_file_matches_schema():
+    schema = (ROOT / "supabase" / "schema.sql").read_text(encoding="utf-8")
+    upgrade = (ROOT / "supabase" / "upgrade_ml_dl_quiz.sql").read_text(encoding="utf-8")
+    fn = "create or replace function public.create_assessment(p_payload jsonb)"
+    assert _block(schema, fn, "$$;") == _block(upgrade, fn, "$$;")
+    for generated in ("final_score integer generated always as (total_score + coalesce(quiz_correct, 0)) stored",
+                      "final_max integer generated always as (100 + coalesce(quiz_total, 0)) stored"):
+        assert " ".join(generated.split()) in " ".join(schema.split())
+        assert " ".join(generated.split()) in " ".join(upgrade.split())
+    assert "readiness_category_for_score" not in schema
+
+
+def test_final_score_rules_match_python():
+    from src.scoring import final_max, final_score, readiness_category
+
+    schema = (ROOT / "supabase" / "schema.sql").read_text(encoding="utf-8")
+    assert "check (readiness_category = public.readiness_category_for(total_score))" in schema
+    assert final_score(80, 12, 15) == 80 + 12 and final_max(15) == 100 + 15 and final_max(None) == 100
+    assert readiness_category(84).code == "B"  # category from the HR score only
+
+
 def test_no_service_role_key_in_repository():
     offenders = []
     for path in ROOT.rglob("*"):

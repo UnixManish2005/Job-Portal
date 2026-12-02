@@ -18,6 +18,8 @@
 | "The … model '…' is not available" | Model renamed or not available to your account | Remove `AI_MODEL` to use the default, or set it to a model listed in the provider's console. |
 | "… is busy or the free limit was reached" | Free-tier per-minute or daily limit | Wait a minute and retry, or continue without AI — reports are drafted from your notes anyway. |
 | "The AI ran out of space before answering" | Long input on a small free model | Try again, or use "Rebuild from my notes" (no AI). |
+| "column final_score does not exist" or saving an interview fails after updating | The database was set up before the ML/DL questions were added | Run `supabase/upgrade_ml_dl_quiz.sql` once in the SQL editor. |
+| "Save assessment" stays disabled | An ML/DL question has no answer ticked, or a criterion has no observation ticked | Tick every quiz answer (use "No answer / don't know" if needed) and at least one observation per criterion. |
 | "AI_PROVIDER '…' is not supported" | Typo in the secrets | Use `gemini`, `groq`, `openai` or `none`. |
 | "Your session expired. Please sign in again." | Refresh token expired or revoked | Sign in again. Unsaved interview notes are kept only if you clicked **Save draft**. |
 | Approve button disabled in Feedback Reports | Missing evidence, `[VERIFY]` evidence, or the review checkbox not ticked | Fix the items listed under "Checks before approval". |

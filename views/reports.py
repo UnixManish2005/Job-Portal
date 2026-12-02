@@ -51,6 +51,7 @@ from src.feedback_service import (
     save_report,
 )
 from src.question_bank import STANDARD_QUESTIONS
+from src.analytics import final_label, quiz_label
 from src.report_service import build_reports_zip, pdf_for_bundle
 from src.scoring import RUBRIC_BY_KEY
 
@@ -94,7 +95,7 @@ def render() -> None:
         status = {"draft": "awaiting approval", "approved": "approved"}.get(
             (reports.get(aid) or {}).get("status"), "no report")
         return (f"{a['assessment_date']} · {s.get('full_name', '')} ({s.get('student_code', '')}) · "
-                f"Mock {a['attempt_number']} · {a['total_score']}/100 · {status}")
+                f"Mock {a['attempt_number']} · final {final_label(a)} · {status}")
 
     assessment_id = st.selectbox("Assessment", ids, index=ids.index(preselect) if preselect in ids else 0,
                                  format_func=label, key="fr_select")
@@ -112,7 +113,8 @@ def _report_workspace(assessment_id: str) -> None:
     approved = bool(report_row and report_row["status"] == "approved")
 
     st.markdown(
-        f"{category_badge(a['readiness_category'])} &nbsp; **{a['total_score']} / 100** · {student.get('full_name', '')} · "
+        f"{category_badge(a['readiness_category'])} &nbsp; **Final {final_label(a)}** "
+        f"(HR {a['total_score']}/100 + ML/DL {quiz_label(a)}) · {student.get('full_name', '')} · "
         f"{a['target_role']} · {a['assessment_date']} &nbsp; "
         + (status_badge("approved") if approved else status_badge("draft", "Awaiting approval") if report_row
            else status_badge("pending", "No report yet")),

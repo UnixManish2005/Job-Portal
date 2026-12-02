@@ -166,6 +166,11 @@ class InterviewSession:
     technical_note: str = TECHNICAL_SEPARATION_NOTE
     duration_minutes: int | None = None
     confirmed: bool = False
+    # The 15 fixed ML/DL questions (one mark each, added to the HR score -> out of 115).
+    quiz_enabled: bool = True     # trainer can switch them off for a non-ML role
+    quiz_seed: int | None = None  # unused; kept so older drafts still load
+    quiz_qids: list[str] = field(default_factory=list)
+    quiz_answers: dict[str, str] = field(default_factory=dict)   # question id -> option ticked
 
     # -- timing ------------------------------------------------------------
     def start_timer(self, now: datetime | None = None) -> None:
@@ -200,6 +205,31 @@ class InterviewSession:
         """Criteria with no ticked observation, note or evidence."""
         return [c.name for c in RUBRIC if not self.scores[c.key].has_evidence()]
 
+    # -- ML/DL quiz ---------------------------------------------------------
+    def ensure_quiz(self, seed: int | None = None) -> None:
+        """Use the fixed 15 ML/DL questions (older drafts are moved onto them; matching answers are kept)."""
+        from src.technical_bank import QUIZ_QUESTION_IDS
+
+        if list(self.quiz_qids) != list(QUIZ_QUESTION_IDS):
+            self.quiz_qids = list(QUIZ_QUESTION_IDS)
+            self.quiz_answers = {q: a for q, a in self.quiz_answers.items() if q in QUIZ_QUESTION_IDS}
+
+    def quiz_items(self):
+        from src.technical_quiz import items_from_ids
+
+        return items_from_ids(self.quiz_qids)
+
+    def quiz_unanswered(self) -> list[int]:
+        """Question numbers (1-based) with nothing ticked yet (none when the questions are switched off)."""
+        if not self.quiz_enabled:
+            return []
+        return [n for n, qid in enumerate(self.quiz_qids, start=1) if not self.quiz_answers.get(qid)]
+
+    def quiz_result(self):
+        from src.technical_quiz import mark
+
+        return mark(self.quiz_items(), self.quiz_answers)
+
     # -- persistence -------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -217,6 +247,10 @@ class InterviewSession:
             overall_notes=data.get("overall_notes", ""),
             technical_note=data.get("technical_note") or TECHNICAL_SEPARATION_NOTE,
             duration_minutes=data.get("duration_minutes"),
+            quiz_enabled=bool(data.get("quiz_enabled", True)),
+            quiz_seed=data.get("quiz_seed"),
+            quiz_qids=list(data.get("quiz_qids") or []),
+            quiz_answers=dict(data.get("quiz_answers") or {}),
         )
         for key, raw in (data.get("answers") or {}).items():
             allowed = {f for f in AnswerNotes.__dataclass_fields__}
@@ -238,6 +272,10 @@ def build_assessment_payload(session: InterviewSession) -> dict[str, Any]:
     Raises ScoreValidationError if any score is missing or out of range.
     """
     validated = validate_scores(session.score_values())
+    if session.quiz_enabled and session.quiz_qids and session.quiz_unanswered():
+        missing = ", ".join(map(str, session.quiz_unanswered()))
+        raise ValueError(f"Tick the student's answer for every ML/DL question (missing: {missing}). "
+                         "Use 'No answer / don't know' if they did not answer.")
     try:
         assessment_date = date.fromisoformat(session.assessment_date)
     except ValueError as exc:
@@ -280,4 +318,5 @@ def build_assessment_payload(session: InterviewSession) -> dict[str, Any]:
         "technical_note": optional_text(session.technical_note, 500),
         "scores": scores,
         "answers": answers,
+        "quiz_responses": session.quiz_result().responses if (session.quiz_enabled and session.quiz_qids) else [],
     }

@@ -281,9 +281,16 @@ READINESS_CATEGORIES: tuple[ReadinessCategory, ...] = (
 )
 CATEGORY_BY_CODE: dict[str, ReadinessCategory] = {c.code: c for c in READINESS_CATEGORIES}
 
+# Final score = HR interview score (out of 100) + ML/DL questions (1 mark each, out of 15).
+# Must match the generated columns assessments.final_score / final_max in supabase/schema.sql.
+QUIZ_MARKS = 15
+FINAL_MAX_WITH_QUIZ = TOTAL_MAX_SCORE + QUIZ_MARKS  # 115
+FINAL_SCORE_FORMULA = (f"Final score = HR interview score (out of {TOTAL_MAX_SCORE}) + ML/DL questions "
+                       f"(out of {QUIZ_MARKS}) = out of {FINAL_MAX_WITH_QUIZ}")
+
 CATEGORY_DISCLAIMER = (
-    "The readiness category is a training indicator based on this HR and behavioural mock "
-    "interview. It is not a guarantee of employment and does not include technical assessment."
+    "The readiness category (A–D) is based on the HR and behavioural mock interview score out of 100. "
+    "It is a training indicator, not a guarantee of employment."
 )
 
 
@@ -394,6 +401,29 @@ def summarise_scores(scores: Mapping[str, object]) -> ScoreSummary:
         criterion_scores=validated,
         percentages={k: v / RUBRIC_BY_KEY[k].max_score for k, v in validated.items()},
     )
+
+
+def final_score(hr_total: int, quiz_correct: int | None = None, quiz_total: int | None = None) -> int:
+    """HR score plus one mark per correct ML/DL answer (e.g. 80 + 12 = 92 out of 115).
+
+    Without ML/DL questions (older assessments, or switched off) it equals the HR score.
+    """
+    if not 0 <= int(hr_total) <= TOTAL_MAX_SCORE:
+        raise ScoreValidationError("HR score must be between 0 and 100.")
+    if quiz_total is None or quiz_total == 0:
+        return int(hr_total)
+    if quiz_correct is None or not 0 <= quiz_correct <= quiz_total:
+        raise ScoreValidationError("ML/DL marks must be between 0 and the number of questions.")
+    return int(hr_total) + int(quiz_correct)
+
+
+def final_max(quiz_total: int | None = None) -> int:
+    """Maximum final score: 100, or 100 + number of ML/DL questions asked (normally 115)."""
+    return TOTAL_MAX_SCORE + (int(quiz_total) if quiz_total else 0)
+
+
+def final_label(hr_total: int, quiz_correct: int | None = None, quiz_total: int | None = None) -> str:
+    return f"{final_score(hr_total, quiz_correct, quiz_total)} / {final_max(quiz_total)}"
 
 
 def rubric_total() -> int:

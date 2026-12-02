@@ -129,12 +129,28 @@ def test_full_flow_interview_report_progress():
         picker.select(picker.options[0][2:])  # first "went well" statement (AppTest needs the value, not the "✓ " label)
     at.run()
     assert_ok(at)
+    # The 15 ML/DL questions must be ticked before saving: 12 correct, 3 "no answer".
+    assert button(at, "Save assessment").disabled
+    assert any("ML/DL question" in w.value for w in at.warning)
+    from src.technical_bank import NO_ANSWER
+
+    session = at.session_state["interview"]
+    token = at.session_state["interview_token"]
+    items = session.quiz_items()
+    assert len(items) == 15
+    for n, item in enumerate(items):
+        at.radio(key=f"quiz_{token}_{item.qid}").set_value(item.correct_option if n < 12 else NO_ANSWER)
+    at.run()
+    assert_ok(at)
+    assert any("Final score 92 / 115" in m.value for m in at.markdown)
     button(at, "Save assessment").click().run()
     assert_ok(at)
 
     assessments = client.db.tables["assessments"]
     assert len(assessments) == 1
-    assert assessments[0]["total_score"] == 80 and assessments[0]["readiness_category"] == "B"
+    a = assessments[0]
+    assert a["total_score"] == 80 and (a["quiz_correct"], a["quiz_total"]) == (12, 15)
+    assert (a["final_score"], a["final_max"], a["readiness_category"]) == (92, 115, "B")  # 80 + 12; category from HR
     assert len(client.db.tables["assessment_evidence"]) == 8
     from src.evidence_bank import EVIDENCE_OPTIONS
 
@@ -339,3 +355,26 @@ def test_quick_evidence_fixes_an_existing_report():
     assert all(i["evidence"] != MISSING_EVIDENCE for i in saved["strengths"] + saved["development_areas"])
     next(c for c in at.checkbox if c.label.startswith("I have read this report")).check().run()
     assert not button(at, "✅ Approve report").disabled
+
+
+def test_interview_without_ml_dl_questions_is_out_of_100():
+    at, client = signed_in()
+    at.session_state["nav"] = "HR Mock Interview"
+    at.session_state["iv_student_id"] = client.db.tables["students"][1]["student_id"]
+    at.run()
+    next(c for c in at.checkbox if c.label.startswith("Also ask the 15 ML/DL questions")).uncheck()
+    button(at, "Start interview").click().run()
+    assert_ok(at)
+    assert not at.session_state["interview"].quiz_enabled
+    for widget, value in zip([n for n in at.number_input if n.label == "Score"], [12, 8, 12, 16, 12, 8, 8, 4]):
+        widget.set_value(value)
+    at.run()
+    for picker in [m for m in at.multiselect if m.label.startswith("What did you observe")]:
+        picker.select(picker.options[0][2:])
+    at.run()
+    next(c for c in at.checkbox if c.label.startswith("I confirm these scores")).check().run()
+    assert any("Final score 80 / 100" in m.value for m in at.markdown)
+    button(at, "Save assessment").click().run()
+    assert_ok(at)
+    a = client.db.tables["assessments"][0]
+    assert (a["final_score"], a["final_max"], a["quiz_total"]) == (80, 100, None)

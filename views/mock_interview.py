@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from components import charts
-from components.interview_form import bound_text_area, criterion_scoring, question_card
+from components.interview_form import bound_text_area, criterion_scoring, question_card, quiz_question
 from components.ui import (
     category_badge,
     confirm_destructive,
@@ -42,7 +42,16 @@ from src.interview_engine import (
     stage_for_elapsed,
 )
 from src.report_service import create_initial_report
-from src.scoring import FAIRNESS_REMINDERS, RUBRIC, ScoreValidationError, summarise_scores
+from src.scoring import (
+    FAIRNESS_REMINDERS,
+    FINAL_SCORE_FORMULA,
+    RUBRIC,
+    ScoreValidationError,
+    final_max,
+    final_score,
+    summarise_scores,
+)
+from src.technical_bank import QUIZ_SIZE
 from src.student_service import get_student, list_resume_reviews, list_students
 
 SESSION_KEY = "interview"
@@ -140,13 +149,18 @@ def _setup() -> None:
                 lines.append(f"{len(lines) + 1}. {q.text}  \n<span style='color:#6B7280;font-size:.85rem'>"
                              f"{stage.title} · {stage.start_min}–{stage.end_min} min</span>")
         st.markdown("\n".join(lines), unsafe_allow_html=True)
+        ask_quiz = st.checkbox(f"Also ask the {QUIZ_SIZE} ML/DL questions (1 mark each, added to the HR score → "
+                               f"final out of {100 + QUIZ_SIZE})", value=True,
+                               help="Untick for a student whose role does not need ML/DL questions; "
+                                    "their final score is then the HR score out of 100.")
         start = st.form_submit_button("Start interview", type="primary")
     if not reviews:
         st.caption("No approved resume review for this student yet — you can still run the interview.")
     if start:
         session = InterviewSession(student_id=student_id, student_name=student["full_name"], target_role=role,
                                    resume_review_id=review_id, assessment_date=interview_date.isoformat(),
-                                   selected_question_keys=[q.key for q in questions])
+                                   selected_question_keys=[q.key for q in questions], quiz_enabled=ask_quiz)
+        session.ensure_quiz()
         _set_session(session)
         st.rerun()
 
@@ -182,14 +196,38 @@ def _conduct(session: InterviewSession) -> None:
                 flash("Interview cancelled.", "info")
                 st.rerun()
 
-    tab_interview, tab_score, tab_review = st.tabs(["1. Interview notes", "2. Scoring", "3. Review and save"])
+    session.ensure_quiz()  # older drafts are moved onto the fixed 15 questions
+    answered = QUIZ_SIZE - len(session.quiz_unanswered())
+    quiz_tab = f"2. ML/DL questions ({answered}/{QUIZ_SIZE})" if session.quiz_enabled else "2. ML/DL questions (off)"
+    tab_interview, tab_quiz, tab_score, tab_review = st.tabs(
+        ["1. Interview notes", quiz_tab, "3. Scoring", "4. Review and save"])
     with tab_interview:
         _timer(session)
         _notes(session, questions, token)
+    with tab_quiz:
+        _quiz(session, token)
     with tab_score:
         _scoring(session, token)
     with tab_review:
         _review_and_save(session)
+
+
+def _quiz(session: InterviewSession, token: str) -> None:
+    enabled_key = f"iv_{token}_quiz_enabled"
+    st.toggle(f"Ask the {QUIZ_SIZE} ML/DL questions in this interview", value=session.quiz_enabled, key=enabled_key,
+              on_change=lambda: setattr(session, "quiz_enabled", bool(st.session_state[enabled_key])))
+    if not session.quiz_enabled:
+        st.info("ML/DL questions are switched off for this interview. The final score will be the HR score out of 100.")
+        return
+    note(f"Read each question and its four options aloud, then tick the option the student chooses. "
+         f"Marking is automatic: 1 mark per correct answer, added to the HR score (final out of {100 + QUIZ_SIZE}).")
+    for number, item in enumerate(session.quiz_items(), start=1):
+        quiz_question(session, number, item, token)
+    missing = session.quiz_unanswered()
+    if missing:
+        st.caption(f"Not yet ticked: {', '.join(map(str, missing))}")
+    else:
+        st.success("All ML/DL answers ticked. They will be marked automatically when you save.")
 
 
 def _session_questions(session: InterviewSession) -> dict:
@@ -267,14 +305,26 @@ def _review_and_save(session: InterviewSession) -> None:
         st.error(str(exc))
         return
 
+    quiz = session.quiz_result()
+    quiz_missing = session.quiz_unanswered()
+    quiz_correct = quiz.correct if session.quiz_enabled else None
+    quiz_total = quiz.total if session.quiz_enabled else None
+    final = final_score(summary.total, quiz_correct, quiz_total)
+    out_of = final_max(quiz_total)
+    category = summary.category  # from the HR score out of 100
     c1, c2 = st.columns([1, 2])
     with c1:
-        st.plotly_chart(charts.score_gauge(summary.total, summary.category.code), width="stretch")
+        st.plotly_chart(charts.score_gauge(summary.total, category.code), width="stretch")
+        st.caption("Gauge: HR score out of 100 (decides the category)")
     with c2:
-        st.markdown(category_badge(summary.category.code), unsafe_allow_html=True)
-        st.write(f"**{summary.total} / 100** — {summary.category.interpretation}")
-        st.caption("The category is a training indicator, not a guarantee of employment. "
-                   "Technical skills are assessed separately and are not included.")
+        st.markdown(category_badge(category.code), unsafe_allow_html=True)
+        st.write(f"**Final score {final} / {out_of}** — Category {category.code}: {category.interpretation}")
+        lines = f"- HR interview: **{summary.total} / 100** (decides the category)"
+        if session.quiz_enabled:
+            lines += (f"\n- ML/DL questions: **{quiz.correct} / {quiz.total}** correct"
+                      + (f" — {len(quiz_missing)} not ticked yet" if quiz_missing else ""))
+        st.markdown(lines)
+        st.caption(f"{FINAL_SCORE_FORMULA}. The category is a training indicator, not a guarantee of employment.")
     st.dataframe(pd.DataFrame([{
         "Criterion": c.name, "Score": f"{summary.criterion_scores[c.key]} / {c.max_score}",
         "Evidence": session.scores[c.key].evidence_text() or "—",
@@ -296,7 +346,11 @@ def _review_and_save(session: InterviewSession) -> None:
     confirmed = st.checkbox("I confirm these scores are my own judgement, based on the evidence recorded. "
                             "Saved assessments cannot be edited.")
     st.caption("When you save, the feedback report is drafted automatically from your scores and notes.")
-    if st.button("Save assessment", type="primary", disabled=not confirmed or bool(missing_evidence)):
+    if quiz_missing:
+        st.warning(f"Tick the student's answer for ML/DL question(s) {', '.join(map(str, quiz_missing))} on the "
+                   "ML/DL questions tab (use 'No answer / don't know' if they did not answer).")
+    if st.button("Save assessment", type="primary",
+                 disabled=not confirmed or bool(missing_evidence) or bool(quiz_missing)):
         try:
             with st.spinner("Saving…"):
                 assessment_id = save_assessment(session)
@@ -308,7 +362,8 @@ def _review_and_save(session: InterviewSession) -> None:
             return
         _set_session(None)
         st.session_state["fr_assessment_id"] = assessment_id
-        flash(f"Assessment saved: {summary.total}/100 (Category {summary.category.code}).")
+        flash(f"Assessment saved: final score {final}/{out_of} (HR {summary.total}/100"
+              + (f" + ML/DL {quiz.correct}/{quiz.total}" if session.quiz_enabled else "") + f") — Category {category.code}.")
         try:
             with st.spinner("Drafting the feedback report from your notes…"):
                 create_initial_report(assessment_id, current_trainer().trainer_id)

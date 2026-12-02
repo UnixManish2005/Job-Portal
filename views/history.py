@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from components.report_download import pdf_download_button
+from src.analytics import final_label, quiz_label
 from components.ui import (
     category_badge,
     category_label,
@@ -74,7 +75,9 @@ def render() -> None:
         "Student ID": (a.get("students") or {}).get("student_code", ""),
         "Mock #": a["attempt_number"],
         "Role": a["target_role"],
-        "Score": a["total_score"],
+        "Final score": final_label(a),
+        "HR /100": a["total_score"],
+        "ML/DL": quiz_label(a),
         "Category": category_label(a["readiness_category"]),
         "Report": (reports.get(a["assessment_id"]) or {}).get("status", "not started").replace("_", " ").title(),
         "Trainer": (a.get("trainers") or {}).get("full_name", ""),
@@ -82,7 +85,7 @@ def render() -> None:
     st.caption(f"{len(rows)} assessment(s). Select a row for details.")
     event = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                          key="history_table",
-                         column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
+                         column_config={"HR /100": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
     st.download_button("Download table (CSV)", df.to_csv(index=False).encode("utf-8"),
                        file_name=f"assessment_history_{date.today()}.csv", mime="text/csv")
     selected = event.selection.rows if event and hasattr(event, "selection") else []
@@ -95,7 +98,8 @@ def _details(assessment_id: str) -> None:
     a, student = bundle["assessment"], bundle["student"]
     st.divider()
     st.markdown(f"### {student.get('full_name', '')} · Mock interview {a['attempt_number']}")
-    st.markdown(f"{category_badge(a['readiness_category'])} &nbsp; **{a['total_score']} / 100** · "
+    st.markdown(f"{category_badge(a['readiness_category'])} &nbsp; **Final {final_label(a)}** "
+                f"(HR {a['total_score']}/100 + ML/DL {quiz_label(a)}) · "
                 f"{a['assessment_date']} · {a['target_role']} · conducted by {(a.get('trainers') or {}).get('full_name', '')}"
                 + (f" · {a['duration_minutes']} min" if a.get("duration_minutes") else ""), unsafe_allow_html=True)
     b1, b2, b3 = st.columns(3)
@@ -110,6 +114,13 @@ def _details(assessment_id: str) -> None:
         "Criterion": RUBRIC_BY_KEY[e["criterion_key"]].name, "Score": f"{e['score']} / {e['maximum_score']}",
         "Observation": e.get("observation") or "—", "Evidence": e.get("candidate_evidence") or "—",
     } for e in evidence]), hide_index=True, width="stretch")
+
+    if a.get("quiz_responses"):
+        with st.expander(f"ML/DL answers ({quiz_label(a)} correct)"):
+            for n, r in enumerate(a["quiz_responses"], start=1):
+                icon = "✅" if r.get("is_correct") else "❌"
+                st.markdown(f"{icon} **{n}. {r.get('question', '')}**  \n"
+                            f"Answer given: {r.get('chosen') or '— (no answer)'}  \nCorrect answer: {r.get('correct_option', '')}")
 
     if a.get("overall_notes"):
         st.markdown("**Overall notes**")

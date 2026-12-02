@@ -81,10 +81,10 @@ def test_special_characters_are_escaped():
     assert "<b>bold</b>" in text_of(pdf)
 
 
-def test_technical_separation_and_disclaimer_present():
-    text = text_of(build([14, 9, 14, 18, 14, 9, 9, 5])[1])
-    assert "not included in this HR and job-readiness score" in text.replace("\n", " ")
-    assert "not a guarantee of employment" in text.replace("\n", " ")
+def test_final_score_note_and_disclaimer_present():
+    text = " ".join(text_of(build([14, 9, 14, 18, 14, 9, 9, 5])[1]).split())
+    assert "without the ML/DL questions, so the final score is the HR score out of 100" in text
+    assert "not a guarantee of employment" in text
 
 
 @pytest.mark.parametrize("approved, suffix", [(False, "draft"), (True, "approved")])

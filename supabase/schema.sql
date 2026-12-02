@@ -215,12 +215,23 @@ create table if not exists public.assessments (
                         'AI/ML Engineer', 'Data Scientist', 'Data Analyst', 'Python Developer',
                         'Software Developer', 'IT Support / IT Associate', 'Other Entry-Level IT Role')),
   duration_minutes    integer check (duration_minutes is null or duration_minutes between 1 and 180),
-  total_score         integer not null check (total_score between 0 and 100),
+  total_score         integer not null check (total_score between 0 and 100),   -- HR interview score
+  quiz_correct        integer,                                                   -- ML/DL quiz marks
+  quiz_total          integer,
+  quiz_responses      jsonb not null default '[]'::jsonb,
+  -- Final score = HR score (out of 100) + one mark per correct ML/DL answer (normally out of 115).
+  -- Calculated by the database; must match src/scoring.py::final_score / final_max.
+  final_score         integer generated always as (total_score + coalesce(quiz_correct, 0)) stored,
+  final_max           integer generated always as (100 + coalesce(quiz_total, 0)) stored,
   readiness_category  text not null check (readiness_category in ('A', 'B', 'C', 'D')),
   overall_notes       text check (overall_notes is null or char_length(overall_notes) <= 5000),
   technical_note      text check (technical_note is null or char_length(technical_note) <= 500),
   created_at          timestamptz not null default now(),
   constraint assessments_attempt_key unique (student_id, attempt_number),
+  constraint assessments_quiz_pair check ((quiz_correct is null) = (quiz_total is null)),
+  constraint assessments_quiz_range check (quiz_total is null or (quiz_total between 1 and 50
+                                                                  and quiz_correct between 0 and quiz_total)),
+  -- The readiness category is based on the HR interview score out of 100.
   constraint assessments_category_matches_total
     check (readiness_category = public.readiness_category_for(total_score))
 );
@@ -342,6 +353,9 @@ create trigger assessment_drafts_set_updated_at before update on public.assessme
 
 -- -----------------------------------------------------------------------------
 -- create_assessment(payload): the ONLY way to create an assessment.
+-- * Optional "quiz_responses" (the 15 ML/DL questions) are counted server-side;
+--   final score = HR total + correct answers (calculated by generated columns).
+--   The readiness category always comes from the HR total out of 100.
 -- * Caller must be an active trainer.
 -- * Every active rubric criterion must be scored exactly once, as a whole
 --   number between 0 and its maximum (looked up from rubric_criteria).
@@ -382,6 +396,8 @@ declare
   v_raw            numeric;
   v_max            integer;
   v_review_id      uuid;
+  v_quiz_total     integer;
+  v_quiz_correct   integer;
 begin
   if v_trainer_id is null then
     raise exception 'Not authorised: an active trainer account is required'
@@ -455,6 +471,18 @@ begin
       v_expected, v_seen using errcode = '22023';
   end if;
 
+  -- ML/DL quiz (optional for older clients): count answers marked correct.
+  if jsonb_typeof(p_payload -> 'quiz_responses') = 'array'
+     and jsonb_array_length(p_payload -> 'quiz_responses') > 0 then
+    v_quiz_total := jsonb_array_length(p_payload -> 'quiz_responses');
+    if v_quiz_total > 50 then
+      raise exception 'The quiz can have at most 50 questions' using errcode = '22023';
+    end if;
+    select count(*) into v_quiz_correct
+    from jsonb_array_elements(p_payload -> 'quiz_responses') q
+    where coalesce((q ->> 'is_correct')::boolean, false);
+  end if;
+
   -- Serialise attempt numbering per student.
   perform pg_advisory_xact_lock(hashtext(v_student_id::text));
   select coalesce(max(a.attempt_number), 0) + 1 into v_attempt
@@ -463,11 +491,13 @@ begin
 
   insert into public.assessments (
     student_id, trainer_id, resume_review_id, attempt_number, assessment_date, target_role,
-    duration_minutes, total_score, readiness_category, overall_notes, technical_note)
+    duration_minutes, total_score, quiz_correct, quiz_total, quiz_responses, readiness_category,
+    overall_notes, technical_note)
   values (
     v_student_id, v_trainer_id, v_review_id, v_attempt, v_date, v_role,
     nullif(p_payload ->> 'duration_minutes', '')::integer,
-    v_total, public.readiness_category_for(v_total),
+    v_total, v_quiz_correct, v_quiz_total, coalesce(p_payload -> 'quiz_responses', '[]'::jsonb),
+    public.readiness_category_for(v_total),
     nullif(btrim(p_payload ->> 'overall_notes'), ''),
     nullif(btrim(p_payload ->> 'technical_note'), ''))
   returning assessment_id into v_assessment_id;

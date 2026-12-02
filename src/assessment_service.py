@@ -9,7 +9,8 @@ from src.interview_engine import InterviewSession, Question, build_assessment_pa
 
 ASSESSMENT_COLUMNS = (
     "assessment_id, student_id, trainer_id, resume_review_id, attempt_number, assessment_date, target_role, "
-    "duration_minutes, total_score, readiness_category, overall_notes, technical_note, created_at"
+    "duration_minutes, total_score, quiz_correct, quiz_total, quiz_responses, final_score, final_max, readiness_category, "
+    "overall_notes, technical_note, created_at"
 )
 
 

@@ -94,3 +94,26 @@ def criterion_scoring(session: InterviewSession, criterion: Criterion, token: st
         with st.expander("Add your own note (optional)", expanded=bool(entry.observation)):
             bound_text_area("Your own note", entry, "observation", f"{base}_obs", height=70, max_chars=3000,
                             placeholder="Anything specific not covered above, e.g. what the student said.")
+
+
+def quiz_question(session: InterviewSession, number: int, item, token: str) -> None:
+    """One ML/DL question: the trainer reads it aloud and ticks the option the student gives.
+
+    The correct answer is NOT shown here (the screen may be visible to the student);
+    marking happens automatically when the interview is saved.
+    """
+    from src.technical_bank import NO_ANSWER
+
+    options = [*item.options, NO_ANSWER]
+    key = f"quiz_{token}_{item.qid}"
+    current = session.quiz_answers.get(item.qid)
+
+    def _store(k=key, qid=item.qid, s=session):
+        value = st.session_state.get(k)
+        if value:
+            s.quiz_answers[qid] = value
+        else:
+            s.quiz_answers.pop(qid, None)
+
+    st.radio(f"**{number}. {item.text}**", options, index=options.index(current) if current in options else None,
+             key=key, on_change=_store)

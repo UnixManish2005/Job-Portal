@@ -23,16 +23,20 @@ RELATIONS = {
     ("assessments", "trainers"): ("trainers", "trainer_id", "trainer_id"),
     ("assessment_drafts", "students"): ("students", "student_id", "student_id"),
     ("feedback_reports", "approver"): ("trainers", "approved_by", "trainer_id"),
+    ("technical_assessments", "students"): ("students", "student_id", "student_id"),
+    ("technical_assessments", "trainers"): ("trainers", "trainer_id", "trainer_id"),
 }
 PRIMARY_KEYS = {
     "students": "student_id", "trainers": "trainer_id", "resumes": "resume_id", "resume_reviews": "review_id",
     "assessments": "assessment_id", "assessment_evidence": "evidence_id", "assessment_answers": "answer_id",
     "feedback_reports": "report_id", "improvement_actions": "action_id", "assessment_drafts": "draft_id",
     "interview_questions": "question_id", "rubric_criteria": "criterion_key",
+    "technical_assessments": "technical_id",
 }
 CASCADE = {
     "students": [("resumes", "student_id"), ("resume_reviews", "student_id"), ("assessments", "student_id"),
-                 ("improvement_actions", "student_id"), ("assessment_drafts", "student_id")],
+                 ("improvement_actions", "student_id"), ("assessment_drafts", "student_id"),
+                 ("technical_assessments", "student_id")],
     "assessments": [("assessment_evidence", "assessment_id"), ("assessment_answers", "assessment_id"),
                     ("feedback_reports", "assessment_id")],
     "resumes": [("resume_reviews", "resume_id")],
@@ -222,6 +226,15 @@ class FakeDB:
             row.setdefault("student_code", f"STU-{self._code:05d}")
         if table == "resumes":
             row.setdefault("uploaded_at", now_iso())
+        if table == "technical_assessments":  # mirrors the generated column and CHECK constraints
+            from src.technical_quiz import level_for, percent
+
+            if any(r["student_id"] == row["student_id"] and r["attempt_number"] == row["attempt_number"]
+                   for r in self.tables[table]):
+                raise FakeAPIError("duplicate key value violates unique constraint", "23505")
+            if level_for(row["correct_count"], row["total_questions"]).key != row["level"]:
+                raise FakeAPIError("violates check constraint technical_level_matches_score", "23514")
+            row["score_percent"] = float(percent(row["correct_count"], row["total_questions"]))
         if table == "improvement_actions":
             row.setdefault("completion_status", "pending")
             row.setdefault("completion_evidence", None)
@@ -244,13 +257,19 @@ class FakeDB:
             if not isinstance(value, int) or not 0 <= value <= RUBRIC_BY_KEY[key].max_score:
                 raise FakeAPIError(f"Score for {key} out of range", "22023")
         total = sum(scores.values())
+        quiz = payload.get("quiz_responses") or []
+        quiz_total = len(quiz) or None
+        quiz_correct = sum(1 for q in quiz if q.get("is_correct")) if quiz else None
+        from src.scoring import final_max, final_score  # mirrors the generated columns
         sid = payload["student_id"]
         attempt = 1 + max([a["attempt_number"] for a in self.tables["assessments"] if a["student_id"] == sid] or [0])
         a = self.insert("assessments", {
             "student_id": sid, "trainer_id": self.trainer_id, "resume_review_id": payload.get("resume_review_id"),
             "attempt_number": attempt, "assessment_date": payload.get("assessment_date") or date.today().isoformat(),
             "target_role": payload["target_role"], "duration_minutes": payload.get("duration_minutes"),
-            "total_score": total, "readiness_category": readiness_category(total).code,
+            "total_score": total, "quiz_correct": quiz_correct, "quiz_total": quiz_total, "quiz_responses": quiz,
+            "final_score": final_score(total, quiz_correct, quiz_total), "final_max": final_max(quiz_total),
+            "readiness_category": readiness_category(total).code,
             "overall_notes": payload.get("overall_notes"), "technical_note": payload.get("technical_note"),
         })
         for s in payload["scores"]:

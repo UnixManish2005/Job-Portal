@@ -65,8 +65,20 @@ def _questions() -> None:
     st.caption("To change the question set, a developer edits CORE_QUESTION_TEXTS in src/question_bank.py "
                "(see README → Updating the application).")
 
+    from src.technical_bank import QUESTIONS, TOPICS
+
+    st.markdown(f"**The {len(QUESTIONS)} ML/DL questions** (asked in the same interview, same order for every student)")
+    st.caption("The trainer reads each question and its options aloud and ticks the student's answer. "
+               "1 mark per correct answer, added to the HR score: final score out of 115.")
+    for n, q in enumerate(QUESTIONS, start=1):
+        st.markdown(f"{n}. {q.text}  \n<span style='color:#6B7280;font-size:.85rem'>{TOPICS[q.topic].name} · "
+                    f"answer: {q.options[q.answer]}</span>", unsafe_allow_html=True)
+
 
 def _rubric() -> None:
+    from src.scoring import FINAL_SCORE_FORMULA
+
+    st.info(FINAL_SCORE_FORMULA + ". The readiness category (A–D) is based on the HR score out of 100.")
     st.dataframe(pd.DataFrame([{"Criterion": c.name, "Maximum": c.max_score, "Description": c.description} for c in RUBRIC]
                               + [{"Criterion": "Total", "Maximum": 100, "Description": ""}]),
                  hide_index=True, width="stretch")

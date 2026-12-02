@@ -194,3 +194,41 @@ def test_pii_redaction_keeps_dates():
     out = redact_pii(text, ["Aarav Demo"])
     assert "Aarav" not in out and "example.com" not in out and "98765" not in out
     assert "2021-2024" in out and "8.1" in out
+
+
+def test_quiz_is_part_of_session_drafts_and_payload():
+    from src.technical_bank import NO_ANSWER, QUIZ_QUESTION_IDS
+
+    session = scored_session()
+    session.ensure_quiz()
+    assert session.quiz_qids == list(QUIZ_QUESTION_IDS) and session.quiz_unanswered() == list(range(1, 16))
+    with pytest.raises(ValueError, match="ML/DL question"):
+        build_assessment_payload(session)
+    items = session.quiz_items()
+    for n, item in enumerate(items):
+        session.quiz_answers[item.qid] = item.correct_option if n < 12 else NO_ANSWER
+    restored = InterviewSession.from_dict(session.to_dict())   # survives a saved draft
+    assert restored.quiz_qids == session.quiz_qids and restored.quiz_answers == session.quiz_answers
+    payload = build_assessment_payload(restored)
+    assert len(payload["quiz_responses"]) == 15
+    assert sum(r["is_correct"] for r in payload["quiz_responses"]) == 12
+
+
+def test_ml_dl_questions_can_be_switched_off():
+    session = scored_session()
+    session.ensure_quiz()
+    session.quiz_enabled = False
+    assert session.quiz_unanswered() == []
+    assert build_assessment_payload(session)["quiz_responses"] == []
+    assert InterviewSession.from_dict(session.to_dict()).quiz_enabled is False
+
+
+def test_old_drafts_move_onto_the_fixed_questions():
+    from src.technical_bank import QUIZ_QUESTION_IDS
+
+    session = scored_session()
+    session.quiz_qids = ["ml08", "dl10", "ml01"]               # e.g. from an earlier random-quiz draft
+    session.quiz_answers = {"ml01": "labelled data (inputs with known outputs)", "dl10": "decision trees"}
+    session.ensure_quiz()
+    assert session.quiz_qids == list(QUIZ_QUESTION_IDS)
+    assert session.quiz_answers == {"ml01": "labelled data (inputs with known outputs)"}

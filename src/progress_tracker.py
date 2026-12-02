@@ -23,6 +23,21 @@ class AttemptRecord:
     total_score: int
     readiness_category: str
     criterion_scores: dict[str, int]
+    final_score: int | None = None
+    quiz_correct: int | None = None
+    quiz_total: int | None = None
+
+    @property
+    def final(self) -> int:
+        return int(self.final_score) if self.final_score is not None else int(self.total_score)
+
+    @property
+    def final_max(self) -> int:
+        return 100 + int(self.quiz_total or 0)
+
+    @property
+    def final_label(self) -> str:
+        return f"{self.final} / {self.final_max}"
 
     def pct(self, key: str) -> float | None:
         score = self.criterion_scores.get(key)
@@ -46,6 +61,9 @@ def build_history(assessments: list[dict[str, Any]], evidence_rows: list[dict[st
             total_score=int(a["total_score"]),
             readiness_category=a["readiness_category"],
             criterion_scores=by_assessment.get(a["assessment_id"], {}),
+            final_score=int(a["final_score"]) if a.get("final_score") is not None else None,
+            quiz_correct=a.get("quiz_correct"),
+            quiz_total=a.get("quiz_total"),
         )
         for a in assessments
     ]
@@ -53,7 +71,7 @@ def build_history(assessments: list[dict[str, Any]], evidence_rows: list[dict[st
 
 
 def score_progression(history: list[AttemptRecord]) -> pd.DataFrame:
-    """One row per attempt with total, change from previous and from first."""
+    """One row per attempt: final score (HR + ML/DL), HR and ML/DL parts, and change in HR score."""
     rows = []
     first = history[0].total_score if history else 0
     previous = None
@@ -61,10 +79,12 @@ def score_progression(history: list[AttemptRecord]) -> pd.DataFrame:
         rows.append({
             "Attempt": record.label,
             "Date": record.assessment_date,
-            "Total": record.total_score,
+            "Final score": record.final_label,
+            "HR /100": record.total_score,
+            "ML/DL": f"{record.quiz_correct}/{record.quiz_total}" if record.quiz_total else "—",
             "Category": record.readiness_category,
-            "Change vs previous": None if previous is None else record.total_score - previous,
-            "Change vs first": record.total_score - first,
+            "HR change vs previous": None if previous is None else record.total_score - previous,
+            "HR change vs first": record.total_score - first,
         })
         previous = record.total_score
     return pd.DataFrame(rows)
@@ -140,16 +160,22 @@ def recurring_improvement_areas(history: list[AttemptRecord], threshold: float =
 
 
 def improvement_summary(history: list[AttemptRecord]) -> dict[str, Any]:
+    """First vs latest: final scores as labels (e.g. '92 / 115'); change measured on the HR score /100."""
     if not history:
         return {"attempts": 0}
     first, latest = history[0], history[-1]
     best = max(history, key=lambda r: r.total_score)
+    quiz = [r for r in history if r.quiz_total]
     return {
         "attempts": len(history),
         "first_score": first.total_score,
         "latest_score": latest.total_score,
         "best_score": best.total_score,
         "change": latest.total_score - first.total_score,
+        "first_final": first.final_label,
+        "latest_final": latest.final_label,
+        "first_quiz": f"{quiz[0].quiz_correct}/{quiz[0].quiz_total}" if quiz else None,
+        "latest_quiz": f"{quiz[-1].quiz_correct}/{quiz[-1].quiz_total}" if quiz else None,
         "first_category": first.readiness_category,
         "latest_category": latest.readiness_category,
     }

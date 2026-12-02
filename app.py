@@ -126,6 +126,7 @@ def main() -> None:
         st.rerun()
 
     trainer = auth.current_trainer()
+
     # Page changes requested during a run are applied here, before the radio exists.
     if "_pending_nav" in st.session_state:
         st.session_state["nav"] = st.session_state.pop("_pending_nav")
@@ -143,7 +144,7 @@ def main() -> None:
         if st.button("Sign out", width="stretch"):
             auth.sign_out()
             st.rerun()
-        st.caption("HR and job-readiness only. Technical assessment is separate.")
+        st.caption("Final score = HR interview /100 + ML/DL questions /15 = /115. Category from the HR score.")
 
     try:
         _render_page(st.session_state["nav"])

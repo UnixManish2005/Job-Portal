@@ -24,6 +24,7 @@ from src.auth import current_trainer
 from src.constants import ACTION_STATUS_LABELS, TARGET_ROLES
 from src.database import DatabaseError
 from src.feedback_service import list_actions, list_reports
+from src.analytics import final_label, quiz_label
 from src.progress_tracker import build_history
 from src.resume_analyzer import ResumeFileError
 from src.student_service import (
@@ -93,14 +94,13 @@ def _student_list() -> None:
         "Course": s["course"],
         "Grad. year": s["graduation_year"],
         "Interviews": counts.get(s["student_id"], 0),
-        "Latest score": latest.get(s["student_id"], {}).get("total_score"),
+        "Latest final score": final_label(latest[s["student_id"]]) if s["student_id"] in latest else "—",
         "Latest category": category_label(latest[s["student_id"]]["readiness_category"]) if s["student_id"] in latest else "Not assessed",
         "Registered": str(s["created_at"])[:10],
     } for s in students])
     st.caption(f"{len(students)} student(s). Select a row to open the profile.")
     event = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                         key="students_table",
-                         column_config={"Latest score": st.column_config.NumberColumn(format="%d")})
+                         key="students_table")
     rows = event.selection.rows if event and hasattr(event, "selection") else []
     if rows:
         st.session_state["selected_student_id"] = students[rows[0]]["student_id"]
@@ -140,7 +140,8 @@ def _profile(student_id: str) -> None:
             if len(history) > 1:
                 st.plotly_chart(charts.score_trend(history), width="stretch")
             st.dataframe(pd.DataFrame([{
-                "Mock #": a["attempt_number"], "Date": a["assessment_date"], "Score": a["total_score"],
+                "Mock #": a["attempt_number"], "Date": a["assessment_date"], "Final score": final_label(a),
+                "HR /100": a["total_score"], "ML/DL": quiz_label(a),
                 "Category": category_label(a["readiness_category"]),
                 "Trainer": (a.get("trainers") or {}).get("full_name", ""),
             } for a in assessments]), hide_index=True, width="stretch")
@@ -151,7 +152,7 @@ def _profile(student_id: str) -> None:
             for a in assessments:
                 status = (reports.get(a["assessment_id"]) or {}).get("status")
                 c1, c2, c3 = st.columns([3, 1.4, 1.6])
-                c1.write(f"Mock {a['attempt_number']} · {a['assessment_date']} · {a['total_score']}/100 "
+                c1.write(f"Mock {a['attempt_number']} · {a['assessment_date']} · final {final_label(a)} "
                          f"({category_label(a['readiness_category'])})")
                 c2.markdown(status_badge(status) if status else status_badge("pending", "No report"),
                             unsafe_allow_html=True)

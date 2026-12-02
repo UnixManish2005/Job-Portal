@@ -175,6 +175,24 @@ class FeedbackContext:
     overall_notes: str = ""
     resume_review: dict[str, Any] = field(default_factory=dict)
     candidate_name: str = ""
+    quiz_responses: list[dict[str, Any]] = field(default_factory=list)
+    final_score: int | None = None
+
+    @property
+    def quiz_total(self) -> int:
+        return len(self.quiz_responses)
+
+    @property
+    def quiz_correct(self) -> int:
+        return sum(1 for r in self.quiz_responses if r.get("is_correct"))
+
+    @property
+    def final(self) -> int:
+        return int(self.final_score) if self.final_score is not None else self.total_score + self.quiz_correct
+
+    @property
+    def final_max(self) -> int:
+        return 100 + self.quiz_total
 
     def answers_for(self, criterion_key: str) -> list[dict[str, Any]]:
         return [a for a in self.answers if CATEGORY_TO_CRITERION.get(a.get("question_category")) == criterion_key]
@@ -199,6 +217,12 @@ def build_context(
             candidate_evidence=(row.get("candidate_evidence") or "").strip(),
         ))
     total = int(assessment["total_score"])
+    quiz = list(assessment.get("quiz_responses") or [])
+    final = assessment.get("final_score")
+    if final is None:  # e.g. built before saving, or an older row
+        from src.scoring import final_score as compute_final
+
+        final = compute_final(total, sum(1 for r in quiz if r.get("is_correct")) if quiz else None, len(quiz) or None)
     category = CATEGORY_BY_CODE.get(assessment.get("readiness_category") or "") or readiness_category(total)
     final_review = (resume_review or {}).get("final_review") or {}
     return FeedbackContext(
@@ -210,6 +234,8 @@ def build_context(
         overall_notes=(assessment.get("overall_notes") or "").strip(),
         resume_review=final_review if (resume_review or {}).get("status") == "approved" else {},
         candidate_name=candidate_name,
+        quiz_responses=quiz,
+        final_score=int(final),
     )
 
 
@@ -254,6 +280,7 @@ def generate_template_feedback(ctx: FeedbackContext) -> tuple[FeedbackContent, l
     weak = sorted([c for c in ctx.criteria if c.pct < 0.7], key=lambda c: c.pct)[:4]
     if not weak and ctx.criteria and ctx.category.code != "A":
         weak = [min(ctx.criteria, key=lambda c: c.pct)]
+    strong = [c for c in strong if c not in weak]  # a criterion is never both a strength and a focus area
 
     strengths = []
     for c in strong:
@@ -276,6 +303,27 @@ def generate_template_feedback(ctx: FeedbackContext) -> tuple[FeedbackContent, l
             criterion_key=c.key,
         ))
         activities.extend(lib["activities"])
+
+    # ML/DL questions: a strength at 80%+, a development area below 60% (evidence = the recorded answers).
+    if ctx.quiz_total:
+        from src.technical_quiz import topic_rows, topic_scores_from_responses
+
+        rows = topic_rows(topic_scores_from_responses(ctx.quiz_responses))
+        by_topic = "; ".join(f"{r['topic']} {r['correct']}/{r['total']}" for r in rows)
+        point = f"ML/DL concepts: answered {ctx.quiz_correct} of {ctx.quiz_total} questions correctly"
+        pct = ctx.quiz_correct / ctx.quiz_total
+        if pct >= 0.8:
+            strengths.append(Observation(point=point, evidence=f"Correct by topic: {by_topic}"))
+        elif pct < WEAKNESS_THRESHOLD:
+            missed = [r.get("question", "") for r in ctx.quiz_responses if not r.get("is_correct")]
+            weak_rows = [r for r in rows if r["weak"]] or rows[:1]
+            action = " ".join(r["practice"] for r in weak_rows)
+            development.append(DevelopmentArea(
+                point=point, evidence=f"Correct by topic: {by_topic}. Missed, for example: " + "; ".join(missed[:3]),
+                recommended_action=action))
+            plan.append(PlanItem(action=action, priority="high" if pct < 0.4 else "medium",
+                                 timeframe="Within the next two weeks"))
+            activities.extend(r["practice"] for r in weak_rows)
 
     # Behavioural / situational observations from per-question notes.
     behavioural = []
@@ -321,11 +369,14 @@ def generate_template_feedback(ctx: FeedbackContext) -> tuple[FeedbackContent, l
 
     strong_names = ", ".join(c.name.lower() for c in strong[:2]) or "—"
     weak_names = ", ".join(c.name.lower() for c in weak[:2]) or "maintaining current performance"
+    quiz_text = (f" plus {ctx.quiz_correct} of {ctx.quiz_total} ML/DL questions answered correctly" if ctx.quiz_total
+                 else "")
     summary = (
-        f"In this HR and behavioural mock interview for the {ctx.target_role} role, the overall job-readiness "
-        f"score was {ctx.total_score}/100 (Category {ctx.category.code}: {ctx.category.label}). "
+        f"In this mock interview for the {ctx.target_role} role, the final score was {ctx.final}/{ctx.final_max}: "
+        f"an HR interview score of {ctx.total_score}/100 (Category {ctx.category.code}: {ctx.category.label})"
+        f"{quiz_text}. "
         f"Strongest areas: {strong_names}. Main focus for improvement: {weak_names}. "
-        "This is a training indicator, not a prediction of hiring outcomes; technical skills are assessed separately."
+        "This is a training indicator, not a prediction of hiring outcomes."
     )
 
     content = FeedbackContent(
@@ -390,6 +441,8 @@ def _source_corpus(ctx: FeedbackContext) -> str:
         parts += [str(a.get(k) or "") for k in (
             "question_text", "candidate_response_notes", "positive_observations",
             "improvement_observations", "follow_up_questions", "trainer_comments")]
+    for r in ctx.quiz_responses:
+        parts += [str(r.get("question") or ""), str(r.get("correct_option") or "")]
     for v in ctx.resume_review.values():
         parts += v if isinstance(v, list) else [str(v)]
     return " ".join(p for p in parts if p)
@@ -474,6 +527,8 @@ def _ai_payload(ctx: FeedbackContext) -> str:
         ],
         "approved_resume_review": {k: v for k, v in ctx.resume_review.items() if k != "trainer_notes"},
         "trainer_overall_notes": redact_pii(ctx.overall_notes, names),
+        "ml_dl_quiz": {"correct": ctx.quiz_correct, "total": ctx.quiz_total,
+                       "missed_questions": [r.get("question") for r in ctx.quiz_responses if not r.get("is_correct")]},
         "practice_library": {c.name: PRACTICE_LIBRARY[c.key] for c in ctx.criteria if c.pct < 0.8},
     }
     return json.dumps(data, ensure_ascii=False)

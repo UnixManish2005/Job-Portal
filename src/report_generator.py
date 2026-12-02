@@ -32,9 +32,15 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from src.constants import APP_NAME, TECHNICAL_SEPARATION_NOTE
+from src.constants import APP_NAME
 from src.feedback_generator import FeedbackContent
-from src.scoring import CATEGORY_DISCLAIMER, RUBRIC_BY_KEY, band_for_score, BAND_LABELS
+from src.scoring import (
+    BAND_LABELS,
+    CATEGORY_DISCLAIMER,
+    FINAL_SCORE_FORMULA,
+    RUBRIC_BY_KEY,
+    band_for_score,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +84,18 @@ class ReportData:
     approved_at: str = ""
     generated_on: str = field(default_factory=lambda: date.today().isoformat())
     logo_path: str | None = None
+    final_score: int | None = None          # HR score + correct ML/DL answers
+    quiz_correct: int | None = None
+    quiz_total: int | None = None
+    quiz_responses: list[dict] = field(default_factory=list)
+
+    @property
+    def final(self) -> int:
+        return int(self.final_score) if self.final_score is not None else int(self.total_score) + int(self.quiz_correct or 0)
+
+    @property
+    def final_max(self) -> int:
+        return 100 + int(self.quiz_total or 0)
 
 
 def _styles() -> dict[str, ParagraphStyle]:
@@ -198,6 +216,29 @@ def _logo_flowable(path: str | None, max_height: float = 18 * mm, max_width: flo
         return None
 
 
+def _quiz_section(data: ReportData, s: dict[str, ParagraphStyle], full_width: float) -> list:
+    """ML/DL quiz: score per topic and the questions answered incorrectly (with correct answers)."""
+    from src.technical_quiz import topic_rows, topic_scores_from_responses
+
+    flow = [_p("ML/DL questions", s["h2"]),
+            _p(f"{data.quiz_correct} of {data.quiz_total} questions answered correctly "
+               f"({data.quiz_correct} marks, added to the HR score).", s["body"])]
+    rows = [[_p("Topic", s["cell_bold"]), _p("Correct", s["cell_bold"]), _p("Suggested practice", s["cell_bold"])]]
+    for r in topic_rows(topic_scores_from_responses(data.quiz_responses)):
+        rows.append([_p(r["topic"], s["cell"]), _p(f"{r['correct']} / {r['total']}", s["cell"]),
+                     _p(r["practice"] if r["weak"] else "—", s["cell"])])
+    flow.append(_table(rows, [40 * mm, 20 * mm, full_width - 60 * mm]))
+    flow = [KeepTogether(flow)]  # never leave the heading alone at the bottom of a page
+    missed = [r for r in data.quiz_responses if not r.get("is_correct")]
+    if missed:
+        flow.append(Spacer(1, 4))
+        flow.append(_p("Questions to revise", s["h3"]))
+        for r in missed:
+            flow.append(Paragraph(escape(r.get("question", "")), s["bullet"], bulletText="•"))
+            flow.append(_p(f"Correct answer: {r.get('correct_option', '')}", s["evidence"]))
+    return flow
+
+
 def build_feedback_pdf(data: ReportData) -> bytes:
     """Render the report and return PDF bytes."""
     s = _styles()
@@ -242,10 +283,10 @@ def build_feedback_pdf(data: ReportData) -> bytes:
     cat_style = ParagraphStyle("Cat", parent=s["body"], fontName="Helvetica-Bold", fontSize=12, leading=15,
                                textColor=colour)
     score_table = Table(
-        [[_p(f"{data.total_score} / 100", score_style),
+        [[_p(f"{data.final} / {data.final_max}", score_style),
           [_p(f"Category {data.category_code}: {data.category_label}", cat_style),
            _p(CATEGORY_DISCLAIMER, s["small"])]]],
-        colWidths=[42 * mm, full_width - 42 * mm], hAlign="LEFT",
+        colWidths=[50 * mm, full_width - 50 * mm], hAlign="LEFT",
     )
     score_table.setStyle(TableStyle([
         ("BOX", (0, 0), (-1, -1), 0.8, colour), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -265,10 +306,22 @@ def build_feedback_pdf(data: ReportData) -> bytes:
             _p(c.name, s["cell"]), _p(f"{c.score} / {c.max_score}", s["cell"]),
             _p(BAND_LABELS[band_for_score(c.score, c.max_score)], s["cell"]), _p(c.observation or "—", s["cell"]),
         ])
-    rows.append([_p("Total", s["cell_bold"]), _p(f"{data.total_score} / 100", s["cell_bold"]), _p("", s["cell"]),
-                 _p(f"Category {data.category_code}: {data.category_label}", s["cell_bold"])])
+    rows.append([_p("HR interview score", s["cell_bold"]), _p(f"{data.total_score} / 100", s["cell_bold"]),
+                 _p("", s["cell"]), _p(f"Sum of the criteria above · Category {data.category_code}: {data.category_label}",
+                                       s["cell"])])
+    if data.quiz_total:
+        rows.append([_p("ML/DL questions", s["cell_bold"]), _p(f"{data.quiz_correct} / {data.quiz_total}", s["cell_bold"]),
+                     _p("", s["cell"]), _p("1 mark per correct answer, asked in the interview", s["cell"])])
+    rows.append([_p("Final score", s["cell_bold"]), _p(f"{data.final} / {data.final_max}", s["cell_bold"]), _p("", s["cell"]),
+                 _p("HR score + ML/DL marks" if data.quiz_total else "HR score (no ML/DL questions asked)",
+                    s["cell_bold"])])
     story.append(_table(rows, [52 * mm, 18 * mm, 22 * mm, full_width - 92 * mm]))
-    story.append(_p(TECHNICAL_SEPARATION_NOTE, s["small"]))
+    story.append(_p(FINAL_SCORE_FORMULA + ". The readiness category is based on the HR score out of 100."
+                    if data.quiz_total
+                    else "This interview was recorded without the ML/DL questions, so the final score is the HR score "
+                         "out of 100.", s["small"]))
+    if data.quiz_total:
+        story += _quiz_section(data, s, full_width)
 
     # Narrative sections
     story.append(_p("Resume review", s["h2"]))
@@ -363,6 +416,10 @@ def report_data_from_records(
         approved_by=approver_name if approved else "",
         approved_at=str((report_row or {}).get("approved_at") or "")[:10] if approved else "",
         logo_path=logo_path,
+        final_score=int(assessment["final_score"]) if assessment.get("final_score") is not None else None,
+        quiz_correct=assessment.get("quiz_correct"),
+        quiz_total=assessment.get("quiz_total"),
+        quiz_responses=list(assessment.get("quiz_responses") or []),
     )
 
 

@@ -31,6 +31,7 @@ SQL_FILES = [
     ROOT / "supabase" / "policies.sql",
     ROOT / "supabase" / "storage.sql",
     ROOT / "supabase" / "seed.sql",
+    ROOT / "supabase" / "upgrade_ml_dl_quiz.sql",  # must be harmless on a fresh install
 ]
 TEST_DB = "jrp_permissions_test"
 TRAINER_UID = "11111111-1111-4111-8111-111111111111"
@@ -307,3 +308,60 @@ def test_resume_storage_requires_trainer(db):
     with as_user(db, "authenticated", TRAINER_UID):
         db.execute("insert into storage.objects (bucket_id, name) values ('resumes', 'x/y.pdf')")
         assert db.execute("select public from storage.buckets where id = 'resumes'").fetchone()[0] is False
+
+
+def _quiz(correct: int, total: int = 10) -> list[dict]:
+    return [{"qid": f"q{i}", "topic": "ml", "is_correct": i < correct} for i in range(total)]
+
+
+def test_ml_dl_marks_are_added_to_the_hr_score_by_the_database(db):
+    with as_user(db, "authenticated", TRAINER_UID):
+        aid = db.execute("select public.create_assessment(%s::jsonb)",
+                         (payload(quiz_responses=_quiz(12, 15)),)).fetchone()[0]
+        row = db.execute("select total_score, quiz_correct, quiz_total, final_score, final_max, readiness_category "
+                         "from public.assessments where assessment_id = %s", (aid,)).fetchone()
+        assert row == (80, 12, 15, 92, 115, "B")  # 80 + 12 = 92 / 115; category from HR 80
+
+
+def test_ml_dl_marks_never_change_the_category(db):
+    reduced = {"resume_quality": 8, "behavioural": 8}  # 100 - 16 = HR 84 (Category B)
+    nearly = [{"criterion_key": k, "score": v - reduced.get(k, 0)} for k, v in CRITERIA.items()]
+    with as_user(db, "authenticated", TRAINER_UID):
+        aid = db.execute("select public.create_assessment(%s::jsonb)",
+                         (payload(scores=nearly, quiz_responses=_quiz(15, 15)),)).fetchone()[0]
+        row = db.execute("select total_score, final_score, final_max, readiness_category from public.assessments "
+                         "where assessment_id = %s", (aid,)).fetchone()
+        assert row == (84, 99, 115, "B")
+
+
+def test_category_must_follow_hr_score_even_for_admin(db):
+    with db.transaction(force_rollback=True):
+        trainer = db.execute("select trainer_id from public.trainers limit 1").fetchone()[0]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db.execute(
+                "insert into public.assessments (student_id, trainer_id, attempt_number, target_role, total_score, "
+                "quiz_correct, quiz_total, readiness_category) values (%s, %s, 61, 'Data Analyst', 84, 15, 15, 'A')",
+                (STUDENT_ID, trainer))
+
+
+def test_no_quiz_means_final_equals_hr_score(db):
+    with as_user(db, "authenticated", TRAINER_UID):
+        aid = db.execute("select public.create_assessment(%s::jsonb)", (payload(),)).fetchone()[0]
+        row = db.execute("select final_score, final_max, quiz_total, readiness_category from public.assessments "
+                         "where assessment_id = %s", (aid,)).fetchone()
+        assert row == (80, 100, None, "B")
+
+
+def test_quiz_size_limit(db):
+    with as_user(db, "authenticated", TRAINER_UID):
+        with pytest.raises(psycopg.errors.InvalidParameterValue, match="at most 50"):
+            db.execute("select public.create_assessment(%s::jsonb)", (payload(quiz_responses=_quiz(1, 51)),))
+
+
+def test_final_score_cannot_be_written_directly(db):
+    with db.transaction(force_rollback=True):
+        trainer = db.execute("select trainer_id from public.trainers limit 1").fetchone()[0]
+        with pytest.raises(psycopg.errors.GeneratedAlways):
+            db.execute(
+                "insert into public.assessments (student_id, trainer_id, attempt_number, target_role, total_score, "
+                "final_score, readiness_category) values (%s, %s, 60, 'Data Analyst', 50, 99, 'A')", (STUDENT_ID, trainer))
