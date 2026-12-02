@@ -26,7 +26,8 @@ PAGES = ["Dashboard", "Students", "Resume Screening", "HR Mock Interview", "Asse
 def configured(monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://demo-project.supabase.co")
     monkeypatch.setenv("SUPABASE_ANON_KEY", "test-anon-key")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for var in ("AI_PROVIDER", "AI_API_KEY", "AI_MODEL", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
     from config.settings import get_settings
 
     get_settings.cache_clear()
@@ -120,11 +121,14 @@ def test_full_flow_interview_report_progress():
     for widget, value in zip(score_inputs, scores):
         widget.set_value(value)
     at.run()
-    for t in [t for t in at.text_area if t.label == "Observation"]:
-        t.input("Gave a specific example with own actions and a clear result.")
+    # Without ticked evidence the assessment cannot be saved.
+    next(c for c in at.checkbox if c.label.startswith("I confirm these scores")).check().run()
+    assert button(at, "Save assessment").disabled
+    assert any("Tick at least one observation" in w.value for w in at.warning)
+    for picker in [m for m in at.multiselect if m.label.startswith("What did you observe")]:
+        picker.select(picker.options[0][2:])  # first "went well" statement (AppTest needs the value, not the "✓ " label)
     at.run()
     assert_ok(at)
-    next(c for c in at.checkbox if c.label.startswith("I confirm these scores")).check().run()
     button(at, "Save assessment").click().run()
     assert_ok(at)
 
@@ -132,6 +136,10 @@ def test_full_flow_interview_report_progress():
     assert len(assessments) == 1
     assert assessments[0]["total_score"] == 80 and assessments[0]["readiness_category"] == "B"
     assert len(client.db.tables["assessment_evidence"]) == 8
+    from src.evidence_bank import EVIDENCE_OPTIONS
+
+    for row in client.db.tables["assessment_evidence"]:  # ticked statements are stored as clean text
+        assert row["candidate_evidence"] == EVIDENCE_OPTIONS[row["criterion_key"]]["positive"][0]
     assert len(client.db.tables["assessment_answers"]) == 1
     assert at.session_state["nav"] == "Feedback Reports"
 
@@ -269,3 +277,65 @@ def test_old_assessment_without_report_can_be_created():
     button(at, "Create the report from my notes").click().run()
     assert_ok(at)
     assert client.db.tables["feedback_reports"][0]["assessment_id"] == aid
+
+
+def test_pages_render_with_free_ai_provider_configured(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_API_KEY", "test-gemini-key")
+    from config.settings import get_settings
+
+    get_settings.cache_clear()
+    at, client = signed_in()
+    from src.resume_analyzer import extract_text  # noqa: F401
+    sample = Path(__file__).resolve().parents[1] / "assets" / "sample_resumes" / "sample_resume_data_analyst.pdf"
+    import streamlit as st
+    from src.student_service import upload_resume
+
+    st.session_state[CLIENT_KEY] = client
+    upload_resume(client.db.tables["students"][0]["student_id"], sample.name, sample.read_bytes(), "trainer")
+    at.session_state["rs_student_id"] = client.db.tables["students"][0]["student_id"]
+    for page in ("Resume Screening", "Settings", "Dashboard"):
+        at.session_state["nav"] = page
+        at.run()
+        assert_ok(at)
+    at.session_state["nav"] = "Resume Screening"
+    at.run()
+    assert [b for b in at.button if b.label == "Generate AI suggestions"]
+    assert any("Google Gemini" in c.value for c in at.caption)
+
+
+def test_quick_evidence_fixes_an_existing_report():
+    """Reports drafted before evidence ticks existed can be fixed with one tick per point."""
+    from src.feedback_generator import MISSING_EVIDENCE
+    from src.report_service import create_initial_report
+
+    at, client = signed_in()
+    import streamlit as st
+
+    st.session_state[CLIENT_KEY] = client
+    aid = client.db.create_assessment({
+        "student_id": client.db.tables["students"][0]["student_id"], "target_role": "Data Analyst",
+        "scores": [{"criterion_key": c.key, "score": v} for c, v in zip(RUBRIC, [6, 4, 7, 9, 13, 9, 9, 5])],
+    })
+    create_initial_report(aid, "trainer")
+    content = client.db.tables["feedback_reports"][0]["content"]
+    missing = [i for i in content["strengths"] + content["development_areas"] if i["evidence"] == MISSING_EVIDENCE]
+    assert missing
+
+    at.session_state["nav"] = "Feedback Reports"
+    at.session_state["fr_assessment_id"] = aid
+    at.run()
+    assert not at.exception
+    assert any("still need evidence" in e.value for e in at.error)
+    assert button(at, "✅ Approve report").disabled
+    pickers = [m for m in at.multiselect if " — " in m.label]
+    assert len(pickers) == len(missing)
+    for picker in pickers:
+        picker.select(picker.options[0][2:])  # value without the "✓ "/"△ " display prefix
+    at.run()
+    button(at, f"Save evidence ({len(missing)} of {len(missing)})").click().run()
+    assert_ok(at)
+    saved = client.db.tables["feedback_reports"][0]["content"]
+    assert all(i["evidence"] != MISSING_EVIDENCE for i in saved["strengths"] + saved["development_areas"])
+    next(c for c in at.checkbox if c.label.startswith("I have read this report")).check().run()
+    assert not button(at, "✅ Approve report").disabled

@@ -775,7 +775,8 @@ def ai_review_resume(
     client: AIClient, resume_text: str, rule_review: RuleBasedReview, candidate_name: str | None = None
 ) -> tuple[AIResumeReview, list[str]]:
     """Ask the AI for a draft review; returns (review, verification warnings)."""
-    redacted = redact_pii(resume_text, [candidate_name] if candidate_name else None)[:15000]
+    limit = getattr(client, "max_input_chars", 15000)  # smaller for providers with low per-minute limits
+    redacted = redact_pii(resume_text, [candidate_name] if candidate_name else None)[:limit]
     context = {
         "target_role": rule_review.target_role,
         "sections_found": rule_review.sections_found,

@@ -225,14 +225,20 @@ def _join(*parts: str) -> str:
 def _point_and_evidence(ctx: FeedbackContext, crit: CriterionResult, positive: bool) -> tuple[str, str]:
     """Return (point, evidence) for a criterion without repeating the same text twice.
 
-    Priority for evidence: recorded candidate evidence → matching per-question
-    notes → the trainer's criterion observation. When the observation is used
-    as evidence, the point falls back to the rubric band descriptor.
+    Priority for evidence: ticked statements of the matching kind ("went well" for
+    strengths, "to improve" for development areas) → other recorded evidence →
+    matching per-question notes → ticked statements of the other kind → the
+    trainer's own note. When the note is used as evidence, the point falls back
+    to the rubric band descriptor.
     """
+    from src.evidence_bank import split_evidence
+
     descriptor = RUBRIC_BY_KEY[crit.key].band_descriptors[crit.band]
+    went_well, to_improve, other = split_evidence(crit.key, crit.candidate_evidence)
     field_name = "positive_observations" if positive else "improvement_observations"
     notes = [f"{a['question_text']} — {a.get(field_name)}" for a in ctx.answers_for(crit.key) if a.get(field_name)]
-    evidence = crit.candidate_evidence or "; ".join(notes[:2])
+    matching, opposite = (went_well, to_improve) if positive else (to_improve, went_well)
+    evidence = "; ".join(matching) or other or "; ".join(notes[:2]) or "; ".join(opposite)
     if evidence:
         return f"{crit.name}: {crit.observation or descriptor}", evidence
     if crit.observation:

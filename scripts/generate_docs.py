@@ -38,6 +38,12 @@ def rubric_md() -> str:
             span = str(low) if low == high else f"{low}–{high}"
             out.append(f"| {BAND_LABELS[band]} | {span} | {c.band_descriptors[band]} |")
         out += ["", "**Look for:**", ""] + [f"- {item}" for item in c.look_for] + [""]
+        from src.evidence_bank import EVIDENCE_OPTIONS
+
+        ev = EVIDENCE_OPTIONS[c.key]
+        out += ["**Quick evidence (trainer ticks what was observed):**", "",
+                "| ✓ Went well | △ To improve |", "|---|---|"]
+        out += [f"| {g} | {i} |" for g, i in zip(ev["positive"], ev["improve"])] + [""]
     out += ["## Fairness reminders", ""] + [f"- {r}" for r in FAIRNESS_REMINDERS] + [""]
     return "\n".join(out)
 

@@ -1,11 +1,16 @@
-"""Thin, safe wrapper around the OpenAI Responses API.
+"""Thin, safe wrapper around AI providers (Google Gemini, Groq or OpenAI).
+
+All three are called through the OpenAI Python SDK: OpenAI with its Responses
+API, and Gemini / Groq through their OpenAI-compatible chat-completions
+endpoints (see ``config.settings.AI_PROVIDERS``).
 
 Design rules
-* AI is optional. If no OPENAI_API_KEY is configured every feature falls back
-  to deterministic, rule-based output.
+* AI is optional. If no AI key is configured every feature falls back to
+  deterministic, rule-based output.
 * All AI output is structured JSON validated with Pydantic; invalid output is
   rejected rather than shown.
-* ``store=False`` asks OpenAI not to retain the request for later retrieval.
+* For OpenAI, ``store=False`` asks it not to retain the request. Free tiers of
+  other providers may keep or use submitted content (see the provider note).
 * Callers must redact personal data (see ``redact_pii``) before sending text.
 * AI output is always a DRAFT; nothing here writes to the database.
 """
@@ -82,51 +87,115 @@ def _extract_json(text: str) -> dict:
 
 
 class AIClient:
-    """Calls the OpenAI Responses API and returns validated Pydantic objects."""
+    """Calls the configured AI provider and returns validated Pydantic objects."""
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, client=None):
         if not settings.ai_enabled:
-            raise AIUnavailableError("AI assistance is not configured (no OPENAI_API_KEY).")
+            raise AIUnavailableError("AI assistance is not configured (no AI_API_KEY).")
+        self.provider = settings.ai_provider
+        self.model = settings.ai_model
+        self.max_input_chars = self.provider.max_input_chars
+        if client is not None:  # injected in tests
+            self._client = client
+            return
         from openai import OpenAI
 
-        self.model = settings.openai_model
-        self._client = OpenAI(api_key=settings.openai_api_key, timeout=settings.ai_timeout_seconds, max_retries=2)
+        self._client = OpenAI(api_key=settings.ai_api_key, base_url=self.provider.base_url,
+                              timeout=settings.ai_timeout_seconds, max_retries=2)
 
+    # -- public ------------------------------------------------------------
     def generate(self, *, task: str, payload: str, output_model: type[ModelT], max_output_tokens: int = 3000) -> ModelT:
-        instructions = f"{FAIRNESS_INSTRUCTIONS}\n\nTASK:\n{task}\n\nRespond with JSON only."
+        schema = _schema_for(output_model)
+        instructions = (f"{FAIRNESS_INSTRUCTIONS}\n\nTASK:\n{task}\n\n"
+                        f"Respond with a single JSON object only, matching this JSON schema:\n"
+                        f"{json.dumps(schema, ensure_ascii=False)}")
         try:
-            response = self._client.responses.create(
-                model=self.model,
-                instructions=instructions,
-                input=payload,
-                max_output_tokens=max_output_tokens,
-                store=False,
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": output_model.__name__,
-                        "schema": _schema_for(output_model),
-                        "strict": False,
-                    }
-                },
-            )
+            if self.provider.api_style == "responses":
+                raw = self._responses(instructions, payload, output_model.__name__, schema, max_output_tokens)
+            else:
+                raw = self._chat(instructions, payload, output_model.__name__, schema, max_output_tokens)
+        except AIUnavailableError:
+            raise
         except Exception as exc:  # network, auth, rate limit, model errors
-            logger.warning("OpenAI request failed: %s", exc)
-            message = str(exc).lower()
-            if "api key" in message or "401" in message or "authentication" in message:
-                raise AIUnavailableError("The OpenAI API key was rejected. Check OPENAI_API_KEY.") from exc
-            if "model" in message and ("not found" in message or "does not exist" in message):
-                raise AIUnavailableError(f"The OpenAI model '{self.model}' is not available. Check OPENAI_MODEL.") from exc
-            if "rate" in message or "429" in message or "quota" in message:
-                raise AIUnavailableError("The AI service is busy or over quota. Try again shortly.") from exc
-            raise AIUnavailableError("The AI service could not be reached. You can continue without AI.") from exc
-
-        raw = getattr(response, "output_text", "") or ""
+            raise self._friendly(exc) from exc
         try:
             return output_model.model_validate(_extract_json(raw))
         except (ValueError, ValidationError) as exc:
             logger.warning("AI returned invalid JSON: %s", exc)
             raise AIUnavailableError("The AI response could not be understood. Please try again.") from exc
+
+    # -- providers ---------------------------------------------------------
+    def _responses(self, instructions, payload, name, schema, max_tokens) -> str:
+        response = self._client.responses.create(
+            model=self.model, instructions=instructions, input=payload, max_output_tokens=max_tokens, store=False,
+            text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": False}},
+        )
+        return getattr(response, "output_text", "") or ""
+
+    def _chat(self, instructions, payload, name, schema, max_tokens) -> str:
+        """OpenAI-compatible chat completions with graceful fallbacks.
+
+        Providers differ in which options they accept, so the request is tried
+        from most to least specific; a variant is skipped only when the provider
+        rejects the request itself (HTTP 400/422), never on auth or rate limits.
+        Reasoning models get extra room because thinking counts as output.
+        """
+        messages = [{"role": "system", "content": instructions}, {"role": "user", "content": payload}]
+        budget = max(max_tokens * 3, 6000)
+        variants = [
+            {"response_format": {"type": "json_schema",
+                                 "json_schema": {"name": name, "schema": schema, "strict": False}},
+             "reasoning_effort": "low"},
+            {"response_format": {"type": "json_object"}},
+            {},
+        ]
+        last_error: Exception | None = None
+        for extra in variants:
+            try:
+                response = self._client.chat.completions.create(
+                    model=self.model, messages=messages, max_tokens=budget, **extra)
+            except Exception as exc:
+                if _status(exc) in (400, 422) and not _is_model_error(exc):
+                    logger.info("Provider rejected request options %s: %s", list(extra), exc)
+                    last_error = exc
+                    continue
+                raise
+            choice = response.choices[0]
+            text = (choice.message.content or "").strip()
+            if text:
+                return text
+            if getattr(choice, "finish_reason", "") == "length":
+                raise AIUnavailableError("The AI ran out of space before answering. Please try again.")
+            last_error = ValueError("empty response")
+        raise last_error or AIUnavailableError("The AI service returned no answer.")
+
+    def _friendly(self, exc: Exception) -> AIUnavailableError:
+        logger.warning("%s request failed: %s", self.provider.label, exc)
+        name = self.provider.label
+        status = _status(exc)
+        message = str(exc).lower()
+        if status in (401, 403) or "api key" in message or "authentication" in message or "permission" in message:
+            return AIUnavailableError(f"The {name} API key was rejected. Check AI_API_KEY in the app secrets.")
+        if _is_model_error(exc):
+            return AIUnavailableError(f"The {name} model '{self.model}' is not available. Check AI_MODEL.")
+        if status == 429 or "rate" in message or "quota" in message or "resource_exhausted" in message:
+            return AIUnavailableError(f"{name} is busy or the free limit was reached. Wait a minute and try again, "
+                                      "or continue without AI.")
+        return AIUnavailableError(f"{name} could not be reached. You can continue without AI.")
+
+
+def _status(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        response = getattr(exc, "response", None)
+        status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _is_model_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return _status(exc) == 404 or ("model" in message and any(
+        w in message for w in ("not found", "does not exist", "not supported", "decommissioned", "unknown model")))
 
 
 def get_ai_client(settings: Settings) -> AIClient | None:

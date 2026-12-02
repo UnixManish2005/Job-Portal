@@ -16,7 +16,8 @@ The portal deliberately does **not** collect date of birth, address, gender, cas
 
 - Before adding a student, explain what will be stored, why, who can see it (your organisation's trainers only), how long it is kept, and how to ask for deletion.
 - The student form requires the trainer to confirm consent; the date is recorded automatically.
-- If AI assistance is enabled, tell students that anonymised resume text and interview notes may be processed by an AI service (OpenAI) to draft suggestions. Names, emails and phone numbers are removed before sending, and requests are made with storage disabled.
+- If AI assistance is enabled, tell students that anonymised resume text and interview notes may be processed by an AI service (Google Gemini, Groq or OpenAI, depending on `AI_PROVIDER`) to draft suggestions. Names, emails and phone numbers are removed before sending.
+- **Free tiers:** Google states that content sent on the Gemini free tier may be used to improve its products. If that is not acceptable for your students, use a paid tier, another provider, or leave AI switched off — the portal works fully without it. With OpenAI, requests are sent with storage disabled (`store=false`).
 - If a student does not consent to AI processing, simply do not click the AI buttons for that student — every feature works without AI.
 
 ## Access control

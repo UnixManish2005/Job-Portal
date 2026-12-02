@@ -179,7 +179,7 @@ def _report_workspace(assessment_id: str) -> None:
         if st.button("💾 Save changes", disabled=not unsaved):
             try:
                 save_report(assessment_id, edited, st.session_state[source_key],
-                            settings.openai_model if st.session_state[source_key] == "ai_assisted" else None,
+                            settings.ai_model if st.session_state[source_key] == "ai_assisted" else None,
                             trainer.trainer_id)
                 set_draft(edited, [], st.session_state[source_key])
                 refresh_downloads()
@@ -200,6 +200,22 @@ def _report_workspace(assessment_id: str) -> None:
         with st.container(border=True):
             _preview(edited)
 
+        if not approved:
+            def save_quick(content: FeedbackContent) -> None:
+                try:
+                    save_report(assessment_id, content, st.session_state[source_key],
+                                settings.ai_model if st.session_state[source_key] == "ai_assisted" else None,
+                                trainer.trainer_id)
+                except DatabaseError as exc:
+                    st.error(exc.user_message)
+                    return
+                set_draft(content, [], st.session_state[source_key])
+                refresh_downloads()
+                flash("Evidence added.")
+                st.rerun()
+
+            _quick_evidence(assessment_id, edited, save_quick)
+
         if approved:
             st.success(f"Approved on {str(report_row.get('approved_at'))[:10]}. Download the PDF below.")
             if st.button("Reopen for editing"):
@@ -209,9 +225,13 @@ def _report_workspace(assessment_id: str) -> None:
                 st.rerun()
         else:
             with st.container(border=True):
+                missing_count = sum(1 for b in blockers if b.startswith("Add evidence for:"))
+                other_blockers = [b for b in blockers if not b.startswith("Add evidence for:")]
                 if blockers or fairness:
                     st.markdown("**Fix before approving**" if blockers else "**Please check**")
-                    for b in blockers:
+                    if missing_count:
+                        st.error(f"{missing_count} item(s) still need evidence — tick what you observed in the box above.")
+                    for b in other_blockers:
                         st.error(b + " — open 'Edit the wording' below.")
                     for f in fairness:
                         st.warning(f)
@@ -224,7 +244,7 @@ def _report_workspace(assessment_id: str) -> None:
                     try:
                         if unsaved:
                             save_report(assessment_id, edited, st.session_state[source_key],
-                                        settings.openai_model if st.session_state[source_key] == "ai_assisted" else None,
+                                        settings.ai_model if st.session_state[source_key] == "ai_assisted" else None,
                                         trainer.trainer_id)
                         approve_report(assessment_id, edited, trainer.trainer_id, acknowledged_fairness=ack)
                         set_draft(edited, [], st.session_state[source_key])
@@ -240,6 +260,52 @@ def _report_workspace(assessment_id: str) -> None:
     st.divider()
     _pdf_section(bundle, report_row, edited, unsaved, settings.organisation_name)
     _coach_tools(ctx, edited, settings)
+
+
+EVIDENCE_GROUPS = (("strengths", "Strength"), ("development_areas", "To improve"),
+                   ("behavioural_observations", "Interview observation"), ("resume_observations", "Resume"))
+
+
+def _quick_evidence(assessment_id: str, content: FeedbackContent, save) -> None:
+    """Let the trainer fill missing evidence by ticking ready-made statements."""
+    from src.evidence_bank import compose_evidence, is_positive, options_for
+    from src.feedback_generator import MISSING_EVIDENCE
+    from src.scoring import RUBRIC
+
+    missing = [(group, label, i, item) for group, label in EVIDENCE_GROUPS
+               for i, item in enumerate(getattr(content, group)) if item.evidence.strip() == MISSING_EVIDENCE]
+    if not missing:
+        return
+    with st.container(border=True):
+        st.markdown(f"**Add the missing evidence ({len(missing)})**")
+        st.caption("Tick what you observed for each point (✓ went well · △ to improve), or type it in your own words. "
+                   "One tick is enough.")
+        picks: dict[tuple[str, int], str] = {}
+        for group, label, i, item in missing:
+            criterion = next((c for c in RUBRIC if item.point.startswith(c.name + ":")), None)
+            key = f"qe_{assessment_id}_{group}_{i}"
+            chosen: list[str] = []
+            if criterion:
+                options = options_for(criterion.key)
+                if group == "development_areas":  # show "to improve" statements first
+                    options = sorted(options, key=lambda o, k=criterion.key: is_positive(k, o))
+                chosen = st.multiselect(
+                    f"{label} — {item.point}", options, key=key, placeholder="Choose what you saw",
+                    format_func=lambda o, k=criterion.key: ("✓ " if is_positive(k, o) else "△ ") + o,
+                )
+            else:
+                st.markdown(f"{label} — {item.point}")
+            note = st.text_input("Your own words (optional)", key=f"{key}_note", label_visibility="collapsed",
+                                 placeholder="…or describe what you saw in your own words", max_chars=500)
+            picks[(group, i)] = compose_evidence(chosen, note)
+        filled = sum(1 for text in picks.values() if text)
+        if st.button(f"Save evidence ({filled} of {len(missing)})", type="primary", disabled=not filled,
+                     key=f"qe_save_{assessment_id}"):
+            updated = content.model_copy(deep=True)
+            for (group, i), text in picks.items():
+                if text:
+                    getattr(updated, group)[i].evidence = text
+            save(updated)
 
 
 def _add_actions(student: dict, assessment_id: str, content: FeedbackContent, trainer_id: str) -> None:

@@ -72,7 +72,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # Windows: copy …
-# edit .streamlit/secrets.toml: SUPABASE_URL, SUPABASE_ANON_KEY, optional OPENAI_API_KEY, ORGANISATION_NAME
+# edit .streamlit/secrets.toml: SUPABASE_URL, SUPABASE_ANON_KEY, ORGANISATION_NAME, optional AI_PROVIDER + AI_API_KEY
 
 streamlit run app.py
 ```
@@ -85,12 +85,22 @@ Open http://localhost:8501 and sign in with the trainer account. (A `.env` file 
 |---|---|---|
 | `SUPABASE_URL` | Yes | `https://<project-ref>.supabase.co` |
 | `SUPABASE_ANON_KEY` | Yes | Anon / publishable key. The app refuses to start with a service-role key. |
-| `OPENAI_API_KEY` | No | Enables AI drafting. Without it, every feature uses rule-based drafts. |
-| `OPENAI_MODEL` | No | Default `gpt-6.1-terra`. Use any Responses-API text model available to your account. |
+| `AI_PROVIDER` | No | `gemini` (Google, free tier), `groq` (free plan), `openai` (paid) or `none` |
+| `AI_API_KEY` | No | Key for the chosen provider. Without it, every feature uses rule-based drafts (no AI). |
+| `AI_MODEL` | No | Override the default model: `gemini-3.5-flash`, `openai/gpt-oss-120b` (Groq), `gpt-6.1-terra` (OpenAI) |
 | `AI_TIMEOUT_SECONDS` | No | Default 60 |
 | `ORGANISATION_NAME` | No | Shown on the login page and PDF reports |
 | `ORGANISATION_LOGO` | No | Logo (PNG/JPG) for the login page, sidebar and every feedback PDF. Default `assets/organisation_logo.png`; replace that file to change the logo |
 | `MAX_UPLOAD_MB` | No | Resume size limit, max 5 |
+
+### Free AI options
+
+AI is optional. To use it without paying:
+
+* **Google Gemini (recommended):** create a key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey), then set `AI_PROVIDER = "gemini"` and `AI_API_KEY = "…"`. Note: Google states that content sent on the free tier may be used to improve its products. The app removes student names, emails and phone numbers first, but tell students AI assistance is used (see `docs/DATA_PRIVACY.md`).
+* **Groq:** create a key at [console.groq.com/keys](https://console.groq.com/keys), then set `AI_PROVIDER = "groq"`. The free plan has low per-minute limits, so the app sends a shorter resume extract.
+
+Free limits change over time; check the provider's own limits page. If a limit is reached, the app shows a message and you can carry on without AI. The older `OPENAI_API_KEY` / `OPENAI_MODEL` settings still work.
 
 Sample resumes for trying the screening module are in `assets/sample_resumes/` (fictional people).
 
@@ -99,7 +109,7 @@ Sample resumes for trying the screening module are in `assets/sample_resumes/` (
 1. **Students → Add student** (record consent).
 2. Open the profile → **Resumes** → upload PDF/DOCX.
 3. **Resume Screening** → review the automated checklist → optionally *Generate AI suggestions* → edit → **Approve review**.
-4. **HR Mock Interview** → choose the student and link the approved resume review → **Start interview** → start the timer → ask the 8 fixed questions and take notes → **Scoring** tab: enter all eight scores with an observation for each → **Review and save** → confirm → **Save assessment**. The feedback report is drafted automatically.
+4. **HR Mock Interview** → choose the student and link the approved resume review → **Start interview** → start the timer → ask the 8 fixed questions and take notes → **Scoring** tab: for each of the eight criteria enter the score and tick 1–3 observed statements (✓ went well / △ to improve; these become the report's evidence) → **Review and save** → confirm → **Save assessment**. The feedback report is drafted automatically.
 5. **Feedback Reports** → read the drafted report → tick the confirmation → **Approve report** (this also adds the improvement plan to the student's action tracker) → **Download approved PDF**. Use *Edit the wording* only if something needs changing.
 6. **Progress Tracking** → compare mock interviews, update action status with completion evidence.
 

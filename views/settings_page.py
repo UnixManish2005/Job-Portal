@@ -86,16 +86,23 @@ def _rubric() -> None:
 
 
 def _ai() -> None:
+    from config.settings import AI_PROVIDERS
+
     settings = get_settings()
     if settings.ai_enabled:
-        st.success(f"AI assistance is enabled (model: {settings.openai_model}).")
+        st.success(f"AI assistance is enabled: {settings.ai_label}.")
+        if settings.ai_provider.free_tier_note:
+            st.info(settings.ai_provider.free_tier_note)
     else:
-        st.info("AI assistance is off. Add OPENAI_API_KEY to the app secrets to enable it. "
-                "Every feature also works without AI using rule-based drafts.")
+        st.info("AI assistance is off. Every feature works without it, using drafts built from your notes.")
+    st.markdown("**Supported providers** (set `AI_PROVIDER` and `AI_API_KEY` in the app secrets):")
+    st.dataframe([{"AI_PROVIDER": p.key, "Service": p.label, "Default model": p.default_model,
+                   "Key from": {"gemini": "aistudio.google.com", "groq": "console.groq.com",
+                                "openai": "platform.openai.com"}[p.key]} for p in AI_PROVIDERS.values()],
+                 hide_index=True, width="stretch")
     st.markdown(
         "- AI drafts resume reviews and feedback wording only. It **never** sets or changes scores.\n"
         "- Student names, email addresses and phone numbers are removed before text is sent.\n"
-        "- Requests are sent with storage disabled (`store=false`).\n"
         "- AI suggestions are labelled as drafts and must be reviewed and approved by a trainer.\n"
         "- AI evidence that cannot be found in the resume or your notes is flagged for verification."
     )

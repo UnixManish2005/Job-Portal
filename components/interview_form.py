@@ -13,6 +13,7 @@ import streamlit as st
 
 from src.interview_engine import InterviewSession, Question
 from src.question_bank import STAR_ELEMENTS, STAR_LABELS
+from src.evidence_bank import is_positive, options_for
 from src.scoring import BAND_LABELS, BAND_ORDER, Criterion, band_for_score
 
 
@@ -82,10 +83,14 @@ def criterion_scoring(session: InterviewSession, criterion: Criterion, token: st
         with st.expander("Scoring guidance and what to look for", expanded=False):
             st.markdown("\n\n".join(guidance_rows))
             st.markdown("**Look for:** " + "; ".join(criterion.look_for))
-        c1, c2 = st.columns(2)
-        with c1:
-            bound_text_area("Observation", entry, "observation", f"{base}_obs", height=80, max_chars=3000,
-                            placeholder="What you observed (specific behaviour).")
-        with c2:
-            bound_text_area("Candidate evidence", entry, "candidate_evidence", f"{base}_ev", height=80, max_chars=3000,
-                            placeholder="The example / words that support this score.")
+        options = options_for(criterion.key)
+        tags_key = f"{base}_tags"
+        st.multiselect(
+            "What did you observe? Tick 1–3 (✓ went well · △ to improve)", options,
+            default=[t for t in entry.evidence_tags if t in options], key=tags_key,
+            format_func=lambda s, k=criterion.key: ("✓ " if is_positive(k, s) else "△ ") + s,
+            placeholder="Choose what you saw", on_change=_sync, args=(entry, "evidence_tags", tags_key, list),
+        )
+        with st.expander("Add your own note (optional)", expanded=bool(entry.observation)):
+            bound_text_area("Your own note", entry, "observation", f"{base}_obs", height=70, max_chars=3000,
+                            placeholder="Anything specific not covered above, e.g. what the student said.")

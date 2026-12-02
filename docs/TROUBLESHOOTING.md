@@ -14,9 +14,11 @@
 | Resume upload fails with a permission or bucket error | `storage.sql` not run | Run `supabase/storage.sql`; check the `resumes` bucket exists and is private. |
 | "Only PDF (.pdf) and Word (.docx) resumes are accepted" | `.doc`, image or other format | Ask the student for a PDF or DOCX. Old `.doc` files can be re-saved as `.docx`. |
 | "Little or no text could be extracted" | Scanned / image-only PDF | Ask for a text-based PDF. The warning itself is useful feedback (ATS cannot read image resumes). |
-| "The OpenAI API key was rejected" | Invalid or revoked key | Update `OPENAI_API_KEY`; restart the app. |
-| "The OpenAI model … is not available" | Model name not available to your account | Set `OPENAI_MODEL` to a model listed in your OpenAI dashboard. |
-| "The AI service is busy or over quota" | Rate limit / billing | Wait and retry, or continue with "Draft from my notes" (no AI needed). |
+| "The Google Gemini / Groq / OpenAI API key was rejected" | Wrong key, or key for a different provider than `AI_PROVIDER` | Check `AI_PROVIDER` matches where the key came from; update `AI_API_KEY`; restart the app. |
+| "The … model '…' is not available" | Model renamed or not available to your account | Remove `AI_MODEL` to use the default, or set it to a model listed in the provider's console. |
+| "… is busy or the free limit was reached" | Free-tier per-minute or daily limit | Wait a minute and retry, or continue without AI — reports are drafted from your notes anyway. |
+| "The AI ran out of space before answering" | Long input on a small free model | Try again, or use "Rebuild from my notes" (no AI). |
+| "AI_PROVIDER '…' is not supported" | Typo in the secrets | Use `gemini`, `groq`, `openai` or `none`. |
 | "Your session expired. Please sign in again." | Refresh token expired or revoked | Sign in again. Unsaved interview notes are kept only if you clicked **Save draft**. |
 | Approve button disabled in Feedback Reports | Missing evidence, `[VERIFY]` evidence, or the review checkbox not ticked | Fix the items listed under "Checks before approval". |
 | PDF says "DRAFT" | Report not approved | Approve the report, then download again. |

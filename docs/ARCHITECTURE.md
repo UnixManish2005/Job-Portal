@@ -8,14 +8,14 @@ flowchart LR
     S -->|anon key + trainer JWT| A[Supabase Auth]
     S -->|PostgREST queries + RPC| D[(Supabase PostgreSQL<br/>Row Level Security)]
     S -->|private uploads/downloads| B[(Supabase Storage<br/>private 'resumes' bucket)]
-    S -.->|optional, redacted text,<br/>store=false| O[OpenAI Responses API]
+    S -.->|optional, redacted text| O[AI provider<br/>Gemini / Groq / OpenAI]
 ```
 
 * **Streamlit app** (`app.py`, `views/`, `components/`): UI only. Each browser session gets its own Supabase client holding the signed-in trainer's token (never a shared/cached client).
 * **Services** (`src/*_service.py`): thin data-access functions. Every query runs *as the trainer*, so RLS applies.
 * **Domain logic** (`src/scoring.py`, `resume_analyzer.py`, `interview_engine.py`, `feedback_generator.py`, `progress_tracker.py`, `analytics.py`, `report_generator.py`): pure Python, no Streamlit, fully unit-tested.
 * **Database** (`supabase/*.sql`): constraints, RLS and a `create_assessment()` function that is the *only* way to write an assessment.
-* **AI** (`src/ai_client.py`): optional. Without `OPENAI_API_KEY`, every feature uses deterministic rule-based drafts.
+* **AI** (`src/ai_client.py`): optional and provider-agnostic — Google Gemini or Groq (free tiers, via their OpenAI-compatible chat endpoints) or OpenAI (Responses API). Without an AI key, every feature uses deterministic rule-based drafts.
 
 ## Repository layout
 

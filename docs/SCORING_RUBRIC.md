@@ -56,6 +56,15 @@ How clearly, accurately and credibly the resume presents the student's education
 - Content is relevant to the target role; no padding or unexplained claims
 - Working GitHub / LinkedIn links where relevant
 
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Explained own contribution to each project discussed | Could not explain own contribution to a listed project |
+| Resume details matched answers consistently | Needed prompting to explain resume items |
+| Described project outcomes or results | Project descriptions lacked outcomes or results |
+| Resume is clearly structured and relevant to the role | Some resume details were unclear or inconsistent |
+
 ### Self-introduction and personal branding (10 points)
 
 Quality of the 'Tell me about yourself' answer: structure, relevance to the target role, and a clear, memorable summary of who the student is professionally.
@@ -73,6 +82,15 @@ Quality of the 'Tell me about yourself' answer: structure, relevance to the targ
 - Mentions role-relevant education, projects or experience
 - Appropriate length (about 60–120 seconds)
 - Ends with why they are interested in this role
+
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Introduction had a clear structure (present, past, future) | Introduction mostly repeated the resume |
+| Linked background to the target role | No clear link to the target role |
+| Introduction was a suitable length (about 1–2 minutes) | Introduction was too short or too long |
+| Mentioned relevant projects or skills | Introduction lacked a clear structure |
 
 ### Communication and listening (15 points)
 
@@ -92,6 +110,15 @@ Clarity, structure and relevance of answers, and evidence of listening to the qu
 - Asks for clarification when unsure instead of guessing
 - Concise — does not need repeated prompting
 
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Answered the question asked directly | Needed repeated follow-up prompts |
+| Gave structured answers supported by examples | Answers drifted away from the question |
+| Asked for clarification when unsure | Main point of answers was unclear |
+| Answered concisely without repeated prompting | Answers were very brief and lacked examples |
+
 ### Behavioural competencies (20 points)
 
 Evidence of teamwork, ownership, learning from mistakes, handling feedback, initiative and managing deadlines, shown through specific past examples. STAR structure helps but is not required mechanically.
@@ -109,6 +136,15 @@ Evidence of teamwork, ownership, learning from mistakes, handling feedback, init
 - Clear description of the student's own actions ('I did…')
 - Reflection on results or lessons learned
 - Balanced, professional description of conflicts or mistakes
+
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Gave specific, real examples | Examples were generic or hypothetical |
+| Clearly described own actions ('I did…') | Used 'we' without explaining own role |
+| Shared the result or lesson learned | Did not mention the result or lesson learned |
+| Discussed a conflict or mistake constructively | Could not recall a relevant example |
 
 ### Situational judgement (15 points)
 
@@ -128,6 +164,15 @@ Quality of reasoning in workplace scenarios: prioritising, escalating early, han
 - Respectful, solution-focused approach to disagreement
 - Recognises ethical and confidentiality obligations
 
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Would inform the manager or team early | Did not mention informing the manager or stakeholders |
+| Prioritised tasks sensibly | Proposed approach was passive or unclear |
+| Handled disagreement respectfully with reasons | Would act alone without consulting others |
+| Recognised the ethical or confidentiality responsibility | Missed the ethical or confidentiality aspect |
+
 ### Professionalism and confidence (10 points)
 
 Professional conduct, composure and self-assurance when discussing their work. Initial nervousness is normal and must not be treated as lack of competence; focus on how the student engages over the whole interview.
@@ -145,6 +190,15 @@ Professional conduct, composure and self-assurance when discussing their work. I
 - Owns their work and speaks about it with appropriate confidence
 - Handles unknown questions honestly and calmly
 - Maintains composure when challenged
+
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Used respectful, professional language throughout | Understated own contributions |
+| Spoke about own work with confidence | Found it hard to continue when asked follow-up questions |
+| Handled an unknown question honestly | Used informal language in places |
+| Stayed composed when asked follow-up questions | Guessed instead of saying they were unsure |
 
 ### Career clarity and motivation (10 points)
 
@@ -164,6 +218,15 @@ How clearly the student explains why they want the target role, what they have d
 - Realistic three-year goals
 - Understanding of what an entry-level role involves
 
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Gave specific reasons for choosing the role | Reasons for choosing the role were generic |
+| Described preparation already done for the role | Could not describe preparation steps |
+| Stated realistic short-term goals | Goals were vague or unrealistic |
+| Showed understanding of what the entry-level role involves | Showed limited understanding of the role |
+
 ### Interview etiquette (5 points)
 
 Punctuality, greeting and closing, attentiveness, and asking thoughtful questions at the end. For online interviews: camera / audio readiness where possible. Do not assess appearance or personal circumstances.
@@ -181,6 +244,15 @@ Punctuality, greeting and closing, attentiveness, and asking thoughtful question
 - Polite greeting and closing
 - Does not interrupt; attentive throughout
 - Asks at least one thoughtful question about the role or team
+
+**Quick evidence (trainer ticks what was observed):**
+
+| ✓ Went well | △ To improve |
+|---|---|
+| Joined on time and ready | Started late or was not ready |
+| Greeted and closed politely | Interrupted the interviewer |
+| Listened attentively without interrupting | Did not ask any question at the close |
+| Asked a thoughtful question at the end | Seemed distracted during the interview |
 
 ## Fairness reminders
 

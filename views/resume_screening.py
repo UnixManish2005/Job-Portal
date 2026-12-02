@@ -113,8 +113,10 @@ def render() -> None:
                     st.rerun()
                 except AIUnavailableError as exc:
                     st.error(str(exc))
-            c2.caption(f"Model: {settings.openai_model}. Contact details and the student's name are removed before "
+            c2.caption(f"AI: {settings.ai_label}. Contact details and the student's name are removed before "
                        "the text is sent. Suggestions are drafts until you approve them.")
+            if settings.ai_provider.free_tier_note:
+                c2.caption(settings.ai_provider.free_tier_note)
         else:
             c1.info("AI is not configured — using rule-based suggestions only.")
 
@@ -139,7 +141,7 @@ def render() -> None:
         common = dict(
             review_id=existing["review_id"] if existing else None, resume_id=resume_id, student_id=student_id,
             target_role=student["target_role"], checklist=[asdict(c) for c in rule_review.checklist],
-            ai_draft=ai_draft, ai_model=settings.openai_model if ai_draft else None, final_review=edited,
+            ai_draft=ai_draft, ai_model=settings.ai_model if ai_draft else None, final_review=edited,
             trainer_id=current_trainer().trainer_id,
         )
         if s1.button("Save as draft"):

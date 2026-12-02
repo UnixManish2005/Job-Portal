@@ -248,7 +248,8 @@ def _scoring(session: InterviewSession, token: str) -> None:
     with st.expander("Fairness reminders", expanded=True):
         for reminder in FAIRNESS_REMINDERS:
             st.markdown(f"- {reminder}")
-    st.caption("Enter a whole-number score for every criterion. The total and category are calculated automatically.")
+    st.caption("For each criterion: enter a whole-number score and tick what you observed. "
+               "The total, category and the report's evidence are filled in automatically.")
     for criterion in RUBRIC:
         criterion_scoring(session, criterion, token)
     entered = [s.score for s in session.scores.values() if s.score is not None]
@@ -276,16 +277,16 @@ def _review_and_save(session: InterviewSession) -> None:
                    "Technical skills are assessed separately and are not included.")
     st.dataframe(pd.DataFrame([{
         "Criterion": c.name, "Score": f"{summary.criterion_scores[c.key]} / {c.max_score}",
-        "Observation": session.scores[c.key].observation or "—",
-        "Evidence": session.scores[c.key].candidate_evidence or "—",
+        "Evidence": session.scores[c.key].evidence_text() or "—",
+        "Note": session.scores[c.key].observation or "—",
     } for c in RUBRIC]), hide_index=True, width="stretch")
 
     answered = session.answered()
     st.caption(f"{len(answered)} question(s) have notes recorded.")
     missing_evidence = session.missing_evidence()
     if missing_evidence:
-        st.warning("No observation or evidence recorded for: " + ", ".join(missing_evidence)
-                   + ". Evidence makes feedback specific — add it on the Scoring tab if you can.")
+        st.warning("Tick at least one observation on the Scoring tab for: " + ", ".join(missing_evidence)
+                   + ". This becomes the evidence in the student's report, so nothing needs adding later.")
     if session.duration_minutes is None:
         session.duration_minutes = max(1, round(session.elapsed_minutes())) if session.started_at else TARGET_DURATION_MIN
     duration_key = f"iv_{st.session_state.get(TOKEN_KEY)}_duration"
@@ -295,7 +296,7 @@ def _review_and_save(session: InterviewSession) -> None:
     confirmed = st.checkbox("I confirm these scores are my own judgement, based on the evidence recorded. "
                             "Saved assessments cannot be edited.")
     st.caption("When you save, the feedback report is drafted automatically from your scores and notes.")
-    if st.button("Save assessment", type="primary", disabled=not confirmed):
+    if st.button("Save assessment", type="primary", disabled=not confirmed or bool(missing_evidence)):
         try:
             with st.spinner("Saving…"):
                 assessment_id = save_assessment(session)

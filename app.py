@@ -68,7 +68,8 @@ def _setup_help(problem: str) -> None:
         "**Secrets** panel on Streamlit Community Cloud:\n\n"
         "```toml\nSUPABASE_URL = \"https://YOUR-PROJECT.supabase.co\"\n"
         "SUPABASE_ANON_KEY = \"your-anon-or-publishable-key\"\n"
-        "OPENAI_API_KEY = \"\"            # optional\n"
+        "AI_PROVIDER = \"gemini\"          # optional: gemini (free tier), groq (free plan), openai\n"
+        "AI_API_KEY = \"\"               # optional; leave empty to run without AI\n"
         "ORGANISATION_NAME = \"Your Training Organisation\"\n```\n\n"
         "Never use the Supabase service-role key in this app. See README.md for the full setup guide."
     )
@@ -138,7 +139,7 @@ def main() -> None:
         st.divider()
         st.markdown(f'<div class="jr-user">Signed in as<br><b>{trainer.trainer_name}</b><br>{trainer.email}</div>',
                     unsafe_allow_html=True)
-        st.caption("AI assistance: " + ("on" if settings.ai_enabled else "off"))
+        st.caption("AI assistance: " + settings.ai_label)
         if st.button("Sign out", width="stretch"):
             auth.sign_out()
             st.rerun()

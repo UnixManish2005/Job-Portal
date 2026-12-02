@@ -137,6 +137,16 @@ class CriterionEntry:
     score: int | None = None
     observation: str = ""
     candidate_evidence: str = ""
+    evidence_tags: list[str] = field(default_factory=list)  # ticked statements from src/evidence_bank.py
+
+    def has_evidence(self) -> bool:
+        return bool(self.evidence_tags or self.observation.strip() or self.candidate_evidence.strip())
+
+    def evidence_text(self) -> str:
+        """Ticked statements plus any typed evidence, as stored in the database."""
+        from src.evidence_bank import compose_evidence
+
+        return compose_evidence(self.evidence_tags, self.candidate_evidence)
 
 
 @dataclass
@@ -187,10 +197,8 @@ class InterviewSession:
         return all(entry.score is not None for entry in self.scores.values())
 
     def missing_evidence(self) -> list[str]:
-        """Criteria with a score but no recorded observation or evidence."""
-        return [c.name for c in RUBRIC
-                if self.scores[c.key].score is not None
-                and not (self.scores[c.key].observation.strip() or self.scores[c.key].candidate_evidence.strip())]
+        """Criteria with no ticked observation, note or evidence."""
+        return [c.name for c in RUBRIC if not self.scores[c.key].has_evidence()]
 
     # -- persistence -------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -218,6 +226,7 @@ class InterviewSession:
                 session.scores[key] = CriterionEntry(
                     score=raw.get("score"), observation=raw.get("observation", ""),
                     candidate_evidence=raw.get("candidate_evidence", ""),
+                    evidence_tags=list(raw.get("evidence_tags") or []),
                 )
         return session
 
@@ -247,7 +256,7 @@ def build_assessment_payload(session: InterviewSession) -> dict[str, Any]:
             "criterion_key": c.key,
             "score": validated[c.key],
             "observation": clean_text(session.scores[c.key].observation, MAX_NOTE_CHARS),
-            "candidate_evidence": clean_text(session.scores[c.key].candidate_evidence, MAX_NOTE_CHARS),
+            "candidate_evidence": clean_text(session.scores[c.key].evidence_text(), MAX_NOTE_CHARS),
         }
         for c in RUBRIC
     ]
