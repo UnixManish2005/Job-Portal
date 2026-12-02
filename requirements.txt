@@ -1,0 +1,11 @@
+# Runtime dependencies (versions tested together on Python 3.13).
+streamlit==1.68.0
+supabase==2.34.1
+openai==3.62.2
+pymupdf==2.2
+python-docx==1.2.0
+reportlab==5.0.1
+plotly==7.2.0
+pandas==3.0.5
+pydantic==2.13.5
+python-dotenv==1.2.3

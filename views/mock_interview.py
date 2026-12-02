@@ -1,0 +1,318 @@
+"""Structured 15-minute HR and behavioural mock interview with a fixed core question set."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+
+import pandas as pd
+import streamlit as st
+
+from components import charts
+from components.interview_form import bound_text_area, criterion_scoring, question_card
+from components.ui import (
+    category_badge,
+    confirm_destructive,
+    empty_state,
+    flash,
+    go_to,
+    navigate,
+    note,
+    page_header,
+    show_flash,
+    student_label,
+)
+from src.assessment_service import (
+    delete_draft,
+    load_draft,
+    load_questions,
+    save_assessment,
+    save_draft,
+)
+from src.auth import current_trainer
+from src.constants import TARGET_ROLES
+from src.database import DatabaseError
+from src.interview_engine import (
+    STAGES,
+    TARGET_DURATION_MIN,
+    InterviewSession,
+    core_questions,
+    default_question_bank,
+    questions_by_stage,
+    stage_for_elapsed,
+)
+from src.report_service import create_initial_report
+from src.scoring import FAIRNESS_REMINDERS, RUBRIC, ScoreValidationError, summarise_scores
+from src.student_service import get_student, list_resume_reviews, list_students
+
+SESSION_KEY = "interview"
+TOKEN_KEY = "interview_token"
+
+
+def _session() -> InterviewSession | None:
+    return st.session_state.get(SESSION_KEY)
+
+
+def _set_session(session: InterviewSession | None) -> None:
+    if session is None:
+        st.session_state.pop(SESSION_KEY, None)
+        st.session_state.pop(TOKEN_KEY, None)
+    else:
+        st.session_state[SESSION_KEY] = session
+        st.session_state[TOKEN_KEY] = uuid.uuid4().hex[:8]  # fresh widget keys for this session
+
+
+def _question_bank():
+    questions = load_questions()
+    if not questions:
+        st.warning("The question bank in the database is empty — using the built-in standard questions. "
+                   "Run supabase/seed.sql to store them.")
+        questions = default_question_bank()
+    return questions
+
+
+def render() -> None:
+    page_header("HR Mock Interview", "15-minute HR and behavioural interview with the same 8 questions for every student. "
+                "You enter every score; the feedback report is drafted for you.")
+    show_flash()
+    session = _session()
+    if session is None:
+        _setup()
+    else:
+        _conduct(session)
+
+
+# ---------------------------------------------------------------------------
+# Setup
+# ---------------------------------------------------------------------------
+
+
+def _setup() -> None:
+    trainer = current_trainer()
+    students = list_students(limit=5000)
+    if not students:
+        empty_state("No students yet", "Add a student before starting a mock interview.")
+        st.button("Go to Students", on_click=navigate("Students"))
+        return
+    ids = [s["student_id"] for s in students]
+    preselect = st.session_state.get("iv_student_id")
+    student_id = st.selectbox(
+        "Student", ids, index=ids.index(preselect) if preselect in ids else None, placeholder="Choose a student",
+        format_func=lambda sid: student_label(next(s for s in students if s["student_id"] == sid)),
+    )
+    if not student_id:
+        return
+    st.session_state["iv_student_id"] = student_id
+    student = get_student(student_id)
+
+    draft = load_draft(student_id, trainer.trainer_id)
+    if draft:
+        st.info("You have an unfinished interview for this student.")
+        c1, c2 = st.columns(2)
+        if c1.button("Resume unfinished interview", type="primary"):
+            _set_session(draft)
+            st.rerun()
+        if c2.button("Discard it and start again"):
+            delete_draft(student_id, trainer.trainer_id)
+            flash("Unfinished interview discarded.")
+            st.rerun()
+        return
+
+    questions = core_questions(_question_bank())
+
+    with st.form("interview_setup"):
+        c1, c2 = st.columns(2)
+        role = c1.selectbox("Target role for this interview", TARGET_ROLES,
+                            index=TARGET_ROLES.index(student["target_role"]) if student["target_role"] in TARGET_ROLES else 0)
+        interview_date = c2.date_input("Assessment date", value=date.today(), max_value=date.today())
+        reviews = [r for r in list_resume_reviews(student_id) if r["status"] == "approved"]
+        review_id = st.selectbox(
+            "Link an approved resume review (recommended)", [None] + [r["review_id"] for r in reviews],
+            format_func=lambda rid: "No resume review" if rid is None else next(
+                f"Approved {str(r['approved_at'])[:10]} · {r['target_role']}" for r in reviews if r["review_id"] == rid),
+            index=1 if reviews else 0,
+        )
+        st.markdown("**The 8 questions** (the same for every student, so results are comparable):")
+        by_stage = questions_by_stage(questions)
+        lines = []
+        for stage in STAGES:
+            for q in by_stage[stage.key]:
+                lines.append(f"{len(lines) + 1}. {q.text}  \n<span style='color:#6B7280;font-size:.85rem'>"
+                             f"{stage.title} · {stage.start_min}–{stage.end_min} min</span>")
+        st.markdown("\n".join(lines), unsafe_allow_html=True)
+        start = st.form_submit_button("Start interview", type="primary")
+    if not reviews:
+        st.caption("No approved resume review for this student yet — you can still run the interview.")
+    if start:
+        session = InterviewSession(student_id=student_id, student_name=student["full_name"], target_role=role,
+                                   resume_review_id=review_id, assessment_date=interview_date.isoformat(),
+                                   selected_question_keys=[q.key for q in questions])
+        _set_session(session)
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Conducting the interview
+# ---------------------------------------------------------------------------
+
+
+def _conduct(session: InterviewSession) -> None:
+    trainer = current_trainer()
+    token = st.session_state.get(TOKEN_KEY) or "x"
+    questions = _session_questions(session)
+
+    top_l, top_r = st.columns([3, 2])
+    top_l.markdown(f"#### {session.student_name}")
+    top_l.caption(f"Target role: {session.target_role} · Date: {session.assessment_date}")
+    with top_r:
+        b1, b2 = st.columns(2)
+        if b1.button("💾 Save draft", width="stretch"):
+            try:
+                save_draft(session, trainer.trainer_id)
+                st.toast("Draft saved")
+            except DatabaseError as exc:
+                st.error(exc.user_message)
+        with b2:
+            if confirm_destructive("cancel_interview", "Cancel interview", "Discard this interview and its notes?"):
+                try:
+                    delete_draft(session.student_id, trainer.trainer_id)
+                except DatabaseError:
+                    pass
+                _set_session(None)
+                flash("Interview cancelled.", "info")
+                st.rerun()
+
+    tab_interview, tab_score, tab_review = st.tabs(["1. Interview notes", "2. Scoring", "3. Review and save"])
+    with tab_interview:
+        _timer(session)
+        _notes(session, questions, token)
+    with tab_score:
+        _scoring(session, token)
+    with tab_review:
+        _review_and_save(session)
+
+
+def _session_questions(session: InterviewSession) -> dict:
+    """Bank questions, plus any question in an older saved draft rebuilt from its notes."""
+    from src.interview_engine import Question
+
+    questions = {q.key: q for q in _question_bank()}
+    for key in session.selected_question_keys:
+        if key not in questions and key in session.answers:
+            a = session.answers[key]
+            q = Question(a.question_id, a.category, a.text, "", None, True, True, a.display_order)
+            questions[key] = q
+    return questions
+
+
+@st.fragment(run_every=15)
+def _timer(session: InterviewSession) -> None:
+    if not session.started_at:
+        c1, c2 = st.columns([1, 3])
+        if c1.button("▶ Start timer", type="primary"):
+            session.start_timer()
+            st.rerun()
+        c2.caption("Start the timer when the interview begins. Stage guidance follows the 15-minute plan.")
+        return
+    elapsed = session.elapsed_minutes()
+    stage = stage_for_elapsed(elapsed)
+    over = elapsed > TARGET_DURATION_MIN
+    c1, c2 = st.columns([1, 3])
+    c1.metric("Elapsed", f"{int(elapsed)} min {int((elapsed % 1) * 60):02d} s")
+    with c2:
+        st.progress(min(1.0, elapsed / TARGET_DURATION_MIN),
+                    text=(f"⏰ Over {TARGET_DURATION_MIN} minutes — move to closing." if over
+                          else f"Now: {stage.title} ({stage.start_min}–{stage.end_min} min)"))
+        st.caption(stage.tip)
+
+
+def _notes(session: InterviewSession, questions: dict, token: str) -> None:
+    note("Record what you observe: specific words, examples and behaviour. Avoid judgements about personality, "
+         "accent or nervousness. Notes are saved to the draft when you click 'Save draft'.")
+    selected = [questions[k] for k in session.selected_question_keys if k in questions]
+    by_stage = questions_by_stage(selected)
+    current = stage_for_elapsed(session.elapsed_minutes()).key if session.started_at else "introduction"
+    for stage in STAGES:
+        st.markdown(f"##### {stage.title} · {stage.start_min}–{stage.end_min} min")
+        if not by_stage[stage.key]:
+            st.caption("No questions in this stage.")
+        for q in by_stage[stage.key]:
+            question_card(session, q, token, expanded=(stage.key == current and not session.notes_for(q).has_content()))
+
+    st.markdown("##### Overall notes")
+    bound_text_area("Overall interview notes (shown to the student as trainer comments after your review)",
+                    session, "overall_notes", f"iv_{token}_overall", height=110, max_chars=5000)
+
+
+def _scoring(session: InterviewSession, token: str) -> None:
+    with st.expander("Fairness reminders", expanded=True):
+        for reminder in FAIRNESS_REMINDERS:
+            st.markdown(f"- {reminder}")
+    st.caption("Enter a whole-number score for every criterion. The total and category are calculated automatically.")
+    for criterion in RUBRIC:
+        criterion_scoring(session, criterion, token)
+    entered = [s.score for s in session.scores.values() if s.score is not None]
+    st.info(f"Scored {len(entered)} of {len(RUBRIC)} criteria · running total {sum(entered)} / 100")
+
+
+def _review_and_save(session: InterviewSession) -> None:
+    if not session.scoring_complete():
+        missing = [c.name for c in RUBRIC if session.scores[c.key].score is None]
+        st.warning("Score every criterion before saving. Missing: " + ", ".join(missing))
+        return
+    try:
+        summary = summarise_scores(session.score_values())
+    except ScoreValidationError as exc:
+        st.error(str(exc))
+        return
+
+    c1, c2 = st.columns([1, 2])
+    with c1:
+        st.plotly_chart(charts.score_gauge(summary.total, summary.category.code), width="stretch")
+    with c2:
+        st.markdown(category_badge(summary.category.code), unsafe_allow_html=True)
+        st.write(f"**{summary.total} / 100** — {summary.category.interpretation}")
+        st.caption("The category is a training indicator, not a guarantee of employment. "
+                   "Technical skills are assessed separately and are not included.")
+    st.dataframe(pd.DataFrame([{
+        "Criterion": c.name, "Score": f"{summary.criterion_scores[c.key]} / {c.max_score}",
+        "Observation": session.scores[c.key].observation or "—",
+        "Evidence": session.scores[c.key].candidate_evidence or "—",
+    } for c in RUBRIC]), hide_index=True, width="stretch")
+
+    answered = session.answered()
+    st.caption(f"{len(answered)} question(s) have notes recorded.")
+    missing_evidence = session.missing_evidence()
+    if missing_evidence:
+        st.warning("No observation or evidence recorded for: " + ", ".join(missing_evidence)
+                   + ". Evidence makes feedback specific — add it on the Scoring tab if you can.")
+    if session.duration_minutes is None:
+        session.duration_minutes = max(1, round(session.elapsed_minutes())) if session.started_at else TARGET_DURATION_MIN
+    duration_key = f"iv_{st.session_state.get(TOKEN_KEY)}_duration"
+    st.number_input("Interview duration (minutes)", min_value=1, max_value=180, value=int(session.duration_minutes),
+                    key=duration_key,
+                    on_change=lambda: setattr(session, "duration_minutes", int(st.session_state[duration_key])))
+    confirmed = st.checkbox("I confirm these scores are my own judgement, based on the evidence recorded. "
+                            "Saved assessments cannot be edited.")
+    st.caption("When you save, the feedback report is drafted automatically from your scores and notes.")
+    if st.button("Save assessment", type="primary", disabled=not confirmed):
+        try:
+            with st.spinner("Saving…"):
+                assessment_id = save_assessment(session)
+        except (ScoreValidationError, ValueError) as exc:
+            st.error(str(exc))
+            return
+        except DatabaseError as exc:
+            st.error(exc.user_message)
+            return
+        _set_session(None)
+        st.session_state["fr_assessment_id"] = assessment_id
+        flash(f"Assessment saved: {summary.total}/100 (Category {summary.category.code}).")
+        try:
+            with st.spinner("Drafting the feedback report from your notes…"):
+                create_initial_report(assessment_id, current_trainer().trainer_id)
+            flash("The feedback report has been drafted from your notes. Review it below and approve it.", "info")
+        except DatabaseError as exc:
+            flash(f"The assessment is saved, but the report draft could not be created ({exc.user_message}). "
+                  "Use 'Create the report' on this page.", "warning")
+        go_to("Feedback Reports")

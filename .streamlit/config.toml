@@ -1,0 +1,18 @@
+[theme]
+primaryColor = "#0F4C5C"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F6F8"
+textColor = "#1F2937"
+font = "sans serif"
+
+[server]
+# Hard limit on uploads, in MB (resumes are also limited to 5 MB in the app and the storage bucket).
+maxUploadSize = 5
+enableXsrfProtection = true
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = false
+
+[browser]
+gatherUsageStats = false
